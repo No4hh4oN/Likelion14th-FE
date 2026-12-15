@@ -58,6 +58,7 @@ export default function UserInfo({
   const rolePageLabel = canUseAdminPage ? "운영진 페이지" : "아기사자 페이지";
   const rolePageHref = canUseAdminPage ? "/admin" : "/14/commonSpace";
 
+  /** 서버 응답과 관계없이 로컬 로그아웃을 헤더에 반영하고 버튼 상태를 복구합니다. */
   const handleLogout = async () => {
     if (isLoggingOut) {
       return;
@@ -67,8 +68,10 @@ export default function UserInfo({
 
     try {
       await logout();
-      onLoggedOut?.();
+    } catch {
+      // 서버 요청이 실패해도 logout에서 로컬 토큰을 삭제합니다.
     } finally {
+      onLoggedOut?.();
       setIsLoggingOut(false);
     }
   };

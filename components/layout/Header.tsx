@@ -13,7 +13,7 @@ import { getActiveRecruitment } from "@/features/public/home/api";
 import type { MeResponse } from "@/features/public/type";
 import type { ActiveRecruitmentResponse } from "@/features/public/home/types";
 import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
-import { AUTH_CHANGED_EVENT } from "@/lib/axios";
+import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
 
 const kstDateTimePattern = /(Z|[+-]\d{2}:\d{2})$/;
 
@@ -82,7 +82,13 @@ export default function Header() {
   const [isDeadlineUrgent, setIsDeadlineUrgent] = useState(false);
   const isFaqPage = pathname.startsWith("/14/faq");
 
+  /** 로그아웃 후 회원 조회의 401 응답으로 토큰이 다시 발급되지 않도록 합니다. */
   const checkAuth = useCallback(async () => {
+    if (!getAccessToken()) {
+      setMe(null);
+      return;
+    }
+
     try {
       const response = await getMyInfo();
       setMe(response);

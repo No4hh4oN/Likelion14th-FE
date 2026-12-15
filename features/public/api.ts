@@ -16,7 +16,6 @@ import type {
     UploadProfileImageResponse,
     VerifyEmailCodeRequest,
 } from "@/features/public/type"
-import { isAxiosError } from "axios"
 import { apiClient, clearAccessToken, setAccessToken } from "@/lib/axios"
 
 export async function getMyInfo(): Promise<MeResponse> {
@@ -31,10 +30,17 @@ export async function login(payload: LoginRequest): Promise<LoginResponse> {
     return response.data
 }
 
+/**
+ * 서버 로그아웃이 실패해도 브라우저의 액세스 토큰을 삭제합니다.
+ * @returns 서버의 로그아웃 결과. 요청 오류는 호출부로 전달합니다.
+ */
 export async function logout(): Promise<LogoutResponse> {
-    const response = await apiClient.post<LogoutResponse>("/auth/logout")
-    clearAccessToken()
-    return response.data
+    try {
+        const response = await apiClient.post<LogoutResponse>("/auth/logout")
+        return response.data
+    } finally {
+        clearAccessToken()
+    }
 }
 
 export async function refreshToken(): Promise<RefreshTokenResponse> {
@@ -92,6 +98,11 @@ export async function resetPasswordByEmailVerify(payload: ResetPasswordVerifyReq
     return response.data
 }
 
+/**
+ * 회원가입 정보를 제출하고 실패 시 화면에서 오류를 처리하도록 전달합니다.
+ * @param payload 가입 양식에서 검증한 회원 정보
+ * @returns 생성된 회원의 식별자
+ */
 export async function register(payload: RegisterPayload): Promise<RegisterResponse> {
     const requestBody: RegisterRequest = {
         loginId: payload.loginId,
@@ -106,51 +117,20 @@ export async function register(payload: RegisterPayload): Promise<RegisterRespon
         phone: payload.phone,
         profileImageId: payload.profileImageId,
     }
-    console.log("[register] request mode: application/json")
-    console.log("[register] request payload:", {
-        ...requestBody,
-        password: `***masked*** (${requestBody.password.length} chars)`,
-    })
-
-    try {
-        const response = await apiClient.post<RegisterResponse>("/auth/register", requestBody)
-        return response.data
-    } catch (error) {
-        if (isAxiosError(error)) {
-            console.error("[register] failed response:", {
-                status: error.response?.status,
-                data: error.response?.data,
-            })
-        } else {
-            console.error("[register] unexpected error:", error)
-        }
-        throw error
-    }
+    const response = await apiClient.post<RegisterResponse>("/auth/register", requestBody)
+    return response.data
 }
 
+/**
+ * 회원가입 요청에 첨부할 프로필 이미지를 먼저 업로드합니다.
+ * @param profileImage 가입자가 선택한 이미지 파일
+ * @returns 업로드 성공 여부와 가입 요청에 사용할 이미지 식별자
+ */
 export async function uploadProfileImage(profileImage: File): Promise<UploadProfileImageResponse> {
-    try {
-        const response = await apiClient.postForm<UploadProfileImageResponse>(
-            "/auth/profile-image",
-            {
-                profileImage,
-            },
-            {
-                timeout: 60000,
-            },
-        )
-        return response.data
-    } catch (error) {
-        if (isAxiosError(error)) {
-            console.error("[uploadProfileImage] failed response:", {
-                status: error.response?.status,
-                data: error.response?.data,
-                code: error.code,
-                message: error.message,
-            })
-        } else {
-            console.error("[uploadProfileImage] unexpected error:", error)
-        }
-        throw error
-    }
+    const response = await apiClient.postForm<UploadProfileImageResponse>(
+        "/auth/profile-image",
+        { profileImage },
+        { timeout: 60000 },
+    )
+    return response.data
 }
