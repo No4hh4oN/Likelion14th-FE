@@ -1,86 +1,53 @@
 # LIKELION 14TH – Frontend Repository
 
-멋쟁이사자처럼 14기 신입 부원 모집 및 운영을 위한 프론트엔드 레포지토리입니다.
+멋쟁이사자처럼 14기 신입 부원 모집 및 운영을 위한 프론트엔드입니다. Next.js App Router, React, TypeScript, Axios를 사용합니다.
 
----
+[공개 사이트](https://syu-likelion.org) · [관리자 페이지](https://syu-likelion.org/admin)
 
-## Deployment
+## 로컬 실행
 
-* Production: [https://syu-likelion.org](https://syu-likelion.org)
-* Admin: [https://syu-likelion.org/admin](https://syu-likelion.org/admin)
-
----
-
-## Tech Stack
-
-* Framework: Next.js (App Router)
-* Language: TypeScript
-* UI: React, Global CSS
-* Data Fetching: Axios (Instance + Interceptor)
-* Collaboration: GitHub, Figma
-
----
-
-## Project Structure
+Node.js 20.9 이상(`>=20.9`)과 npm을 준비한 뒤 저장소 루트에서 실행합니다. Windows PowerShell에서는 아래 `cp` 대신 `Copy-Item .env.example .env.local`을 사용합니다.
 
 ```bash
-app/                # Next.js App Router (Routing & Layout)
-├─ (public)/        # 공개 페이지 (모집, 소개 등)
-├─ admin/           # 관리자 페이지
-└─ api/             # 서버 API Route
-
-features/           # 도메인/기능 단위 모듈
-├─ public/
-└─ admin/
-
-components/         # 공통 컴포넌트
-├─ ui/              # Button, Modal 등 재사용 UI
-└─ layout/          # Header, Footer 등 레이아웃 컴포넌트
-
-lib/                # 공통 유틸, axios, auth 로직
-styles/             # 글로벌 스타일
-types/              # 전역 타입 정의
-public/             # 정적 자원 (images, fonts)
-```
-
-### Structure Policy
-
-* app 디렉토리는 라우팅과 레이아웃만 담당합니다.
-* 실제 비즈니스 로직은 features 단위로 분리합니다.
-* 재사용 가능한 UI는 components/ui에 위치시킵니다.
-
----
-
-## Getting Started
-
-```bash
-npm install
+npm ci
+cp .env.example .env.local
 npm run dev
 ```
 
----
+[http://localhost:3000](http://localhost:3000)에서 확인합니다. API 연동에는 별도로 실행 중인 백엔드가 필요합니다. 백엔드 주소가 다르면 `.env.local`을 수정하고 개발 서버를 다시 시작합니다.
 
-## Collaboration Rule
+| 환경변수 | 예시 | 용도 |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_BASE_URL` | `/api` | 브라우저의 API 기본 경로입니다. 빌드 시 번들에 포함되므로 변경하면 다시 빌드합니다. |
+| `BACKEND_API_BASE_URL` | `http://127.0.0.1:8090` | 개발 서버가 `/api/*` 요청을 전달할 백엔드 주소입니다. 경로 `/api`는 개발 서버가 붙입니다. |
 
-### Branch Strategy
+API 연동 작업 전에는 팀에서 공유한 `api-docs.json`을 저장소 루트에 두고 요청과 응답 명세를 확인합니다. `.env.local`과 `api-docs.json`은 Git에서 제외됩니다.
 
-* main: 배포 브랜치
-* dev: 개발 브랜치
-* feat/#: 이슈별 작업 브랜치
+## 주요 명령어
 
-예시:
+| 명령어 | 용도 |
+| --- | --- |
+| `npm run dev` | 로컬 개발 서버 실행 |
+| `npm run lint` | ESLint 검사 |
+| `npm run build` | Next.js 프로덕션 빌드 및 `.next/standalone/` 생성 |
+| `npm run package:standalone` | Windows PowerShell에서 빌드 후 정적 파일을 포함한 `release/frontend-standalone.zip` 생성 |
 
-* feat/#45
+운영 환경에서는 리버스 프록시가 `/api` 요청을 백엔드로 전달해야 합니다. 대상 OS별 패키징과 서버 실행 방법은 [standalone 배포 가이드](DEPLOYMENT.md)를 참고하세요.
 
----
+## 프로젝트 구조
 
-## Admin Page
+```text
+app/(public)/       # 공개 사이트 라우팅과 레이아웃
+app/admin/          # 관리자 라우팅과 레이아웃
+features/           # public, admin 도메인별 화면, API, 타입과 비즈니스 로직
+components/layout/  # 헤더와 사이드바 등 공통 레이아웃 컴포넌트
+lib/                # Axios 클라이언트와 인증 등 공통 유틸리티
+styles/             # 전역 스타일
+public/             # 이미지, 폰트 등 정적 자원
+```
 
-* 인증 미들웨어를 통해 접근 제어를 적용할 예정입니다.
-* 모집 관리 및 지원자 관리 기능을 제공합니다.
+## 협업
 
----
+배포 브랜치는 `main`, 개발 브랜치는 `dev`입니다. 이슈별 작업 브랜치는 `feat/#45` 형식으로 만듭니다. 코드 작성과 검증 기준은 [작업 규칙](AGENTS.md)을 참고하세요.
 
-## Contributors
-
-* Frontend: 장준익, 박정우
+프론트엔드 기여자 · 장준익, 박정우

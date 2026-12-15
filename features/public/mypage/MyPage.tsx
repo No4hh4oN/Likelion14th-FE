@@ -176,6 +176,7 @@ export default function MyPage() {
     return null;
   }
 
+  /** 로컬 토큰 삭제 후 마이페이지의 회원 정보를 비우고 로그인 화면으로 이동합니다. */
   const handleLogout = async () => {
     if (isLoggingOut) {
       return;
@@ -186,7 +187,7 @@ export default function MyPage() {
     try {
       await logout();
     } catch {
-      // Keep redirect behavior even when logout API fails.
+      // 서버 요청이 실패해도 logout에서 로컬 세션을 정리하므로 이동을 계속합니다.
     } finally {
       setIsAuthenticated(false);
       setUser(null);
