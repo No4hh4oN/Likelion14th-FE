@@ -10,6 +10,8 @@ Next.js standalone 번들은 요청이 들어올 때 `server.js`가 라우트별
 
 ## 배포 산출물 만들기
 
+빌드 환경에는 개발 의존성이 지원하는 Node.js `^20.19.0 || ^22.13.0 || >=24`와 npm을 준비하세요. 완성된 standalone 서버의 Node.js 요구 버전은 기존과 같은 `>=20.9.0`입니다.
+
 `NEXT_PUBLIC_API_BASE_URL=/api`는 **빌드 시점에 클라이언트 번들에 고정**됩니다. `node server.js` 실행 시 값을 바꿔도 반영되지 않으므로 변경하려면 다시 빌드하세요.
 
 Windows에서 만든 번들에는 `sharp-win32-x64.node` 같은 OS 종속 바이너리와 Windows 경로 구분자가 포함됩니다. **Linux 운영 배포 시 반드시 대상 Linux 환경에서 `npm ci`, 빌드, 패키징을 모두 수행하고 이미지 최적화 동작까지 확인하세요.**
