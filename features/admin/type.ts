@@ -355,6 +355,7 @@ export type AdminNoticeListItem = {
   title: string;
   category: AdminNoticeCategory;
   part: AdminNoticePart;
+  pinned: boolean;
   createdAt: string;
   fileCount: number;
 };
@@ -385,6 +386,7 @@ export type AdminNotice = {
   content: string;
   category: AdminNoticeCategory;
   noticePart: AdminNoticePart;
+  pinned: boolean;
   status: "ACTIVE" | "INACTIVE" | string;
   createdAt: string;
   updatedAt: string;
@@ -400,6 +402,7 @@ export type CreateAdminNoticeRequest = {
   content: string;
   category: "NOTICE" | "SESSION_DATA";
   part: "FRONTEND" | "BACKEND" | "AI_ML" | "PM_DESIGN" | "ETC";
+  pinned: boolean;
 };
 
 export type UpsertAdminNoticeResponse = {
@@ -407,4 +410,51 @@ export type UpsertAdminNoticeResponse = {
   noticeId: number;
   createdAt?: string;
   updatedAt?: string;
+};
+
+export type AdminCalendarTrack =
+  | "FRONTEND"
+  | "BACKEND"
+  | "AI_ML"
+  | "PM_DESIGN"
+  | "COMMON";
+
+export type AdminCalendarTrackFilter = AdminCalendarTrack | "ALL";
+
+export type AdminCalendarEventSummary = {
+  id: number;
+  title: string;
+  content: string;
+  track: AdminCalendarTrack | string;
+  startAt: string;
+  endAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminCalendarListResponse = {
+  events: AdminCalendarEventSummary[];
+  from: string;
+  to: string;
+  filterTrack?: AdminCalendarTrack | string;
+};
+
+export type AdminCalendarListQuery = {
+  from: string;
+  to: string;
+  track?: AdminCalendarTrack;
+};
+
+export type CreateAdminCalendarEventRequest = {
+  title: string;
+  content: string;
+  track: AdminCalendarTrack;
+  startAt: string;
+  endAt: string;
+};
+
+export type AdminCalendarMutationResponse = {
+  result: string;
+  eventId: number;
+  timestamp: string;
 };

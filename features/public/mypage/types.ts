@@ -1,7 +1,7 @@
 import type { RecruitmentPhase } from "../recruitmentPhase";
 
 export type UserRole = "게스트" | "아기사자" | "운영진";
-export type MyPageTab = "내 활동" | "과제";
+export type MyPageTab = "내 활동" | "과제" | "출결내역";
 export type MyPageSection = "profile" | "edit" | "history";
 export type UserTrack = "FRONTEND" | "BACKEND" | "AI_ML" | "PM_DESIGN" | "ETC";
 
@@ -34,7 +34,7 @@ export type MyPageUserApiResponse = {
     department: string;
     studentNo: string;
     grade: number;
-    enrollment: string; //재학 상태 TODO: enum값 물어보기 (ENROLLED | )
+    enrollment: string; //재학 상태 (ENROLLED | LEAVE)
     birthDate: string; //2026-02-23
     phone: string; //01012345678
     status: string; //TODO: enum값 물어보기 (ACTIVE | )
@@ -213,4 +213,69 @@ export type ProjectListItem = {
   startDate: string;
   deadline: string;
   status: string;
+};
+
+export type AttendanceStatus =
+  | "PRESENT"
+  | "LATE"
+  | "ABSENT"
+  | "EXCUSED";
+
+export type MyAttendanceItem = {
+  date: string;
+  status: AttendanceStatus;
+};
+
+export type MyAttendanceByDateResponse = {
+  date: string;
+  recorded: boolean;
+  status?: AttendanceStatus;
+};
+
+export type CalendarTrack = Exclude<UserTrack, "ETC"> | "COMMON";
+export type CalendarTrackFilter = CalendarTrack | "ALL";
+
+export type CalendarEventSummary = {
+  id: number;
+  title: string;
+  content: string;
+  track: CalendarTrack | string;
+  startAt: string;
+  endAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CalendarListResponse = {
+  events: CalendarEventSummary[];
+  from: string;
+  to: string;
+  filterTrack?: CalendarTrack | string;
+};
+
+export type CalendarEventDetail = {
+  id: number;
+  userId: number;
+  title: string;
+  content: string;
+  track: CalendarTrack | string;
+  status: "ACTIVE" | "DELETED" | string;
+  startAt: string;
+  endAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type UpsertCalendarEventRequest = {
+  title: string;
+  content: string;
+  track: CalendarTrack;
+  startAt: string;
+  endAt: string;
+};
+
+export type CalendarMutationResponse = {
+  result: string;
+  eventId: number;
+  timestamp: string;
 };

@@ -20,8 +20,10 @@ api-docs.json
 
 # production
 /build
+/release/
 
 # misc
+/.omx/
 .DS_Store
 *.pem
 

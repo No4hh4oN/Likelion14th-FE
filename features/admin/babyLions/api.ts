@@ -1,9 +1,12 @@
 ﻿import { apiClient } from "@/lib/axios";
+import { normalizeUploadFileForMultipart } from "@/lib/uploadFile";
 import type {
   AttendanceItem,
+  AttendanceSaveRequest,
   ProjectDetail,
   ProjectListItem,
   ProjectStatusItem,
+  ProjectTrack,
   SubmissionDetail,
   Track,
 } from "./types";
@@ -16,13 +19,13 @@ function toMultipartFormData(request: unknown, files: File[] = []): FormData {
   );
 
   files.forEach((file) => {
-    formData.append("files", file);
+    formData.append("files", normalizeUploadFileForMultipart(file));
   });
 
   return formData;
 }
 
-export async function getProjects(track?: Track): Promise<ProjectListItem[]> {
+export async function getProjects(track?: ProjectTrack): Promise<ProjectListItem[]> {
   const response = await apiClient.get<ProjectListItem[]>("/projects", {
     params: track ? { track } : undefined,
   });
@@ -117,7 +120,7 @@ export async function getAttendance(params: {
   return response.data;
 }
 
-export async function saveAttendance(payload: unknown): Promise<string> {
+export async function saveAttendance(payload: AttendanceSaveRequest): Promise<string> {
   const response = await apiClient.post<string>("/attendance", payload);
   return response.data;
 }
