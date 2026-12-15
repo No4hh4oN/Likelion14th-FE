@@ -30,7 +30,7 @@ API 연동 작업 전에는 팀에서 공유한 `api-docs.json`을 저장소 루
 | `npm run dev` | 로컬 개발 서버 실행 |
 | `npm run lint` | ESLint 검사 |
 | `npm run build` | Next.js 프로덕션 빌드 및 `.next/standalone/` 생성 |
-| `npm run package:standalone` | Windows PowerShell에서 빌드 후 정적 파일을 포함한 `release/frontend-standalone.zip` 생성 |
+| `npm run package:standalone` | Windows PowerShell에서 반드시 `npm.cmd run build`를 먼저 실행한 뒤 `npm run package:standalone`을 실행합니다. 정적 파일을 포함한 `release/frontend-standalone.zip`이 생성됩니다. |
 
 운영 환경에서는 리버스 프록시가 `/api` 요청을 백엔드로 전달해야 합니다. 대상 OS별 패키징과 서버 실행 방법은 [standalone 배포 가이드](DEPLOYMENT.md)를 참고하세요.
 
@@ -44,6 +44,8 @@ components/layout/  # 헤더와 사이드바 등 공통 레이아웃 컴포넌�
 lib/                # Axios 클라이언트와 인증 등 공통 유틸리티
 styles/             # 전역 스타일
 public/             # 이미지, 폰트 등 정적 자원
+scripts/            # standalone 패키징 스크립트
+docs/               # 운영 및 후속 작업 참고 문서
 ```
 
 ## 협업
