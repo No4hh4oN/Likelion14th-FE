@@ -35,10 +35,12 @@ const EVALUATION_OPTIONS: Array<{
   { label: "내 평가 완료", value: "REVIEWED" },
 ];
 
+/** 확정 요청 중에는 대상 모집 변경과 재조회를 잠그는 목록 필터 속성입니다. */
 type ApplicantFiltersProps = {
   recruitments: AdminRecruitmentListItem[];
   selectedRecruitmentId: string;
   isRecruitmentsLoading: boolean;
+  isFinalizing: boolean;
   compact?: boolean;
   part?: "ALL" | AdminApplyPart;
   status?: "ALL" | AdminApplicationStatus;
@@ -50,10 +52,12 @@ type ApplicantFiltersProps = {
   onApply: () => void;
 };
 
+/** 조회 전 선택값을 표시하고 유효한 모집 선택 후에만 조회를 허용합니다. */
 export default function ApplicantFilters({
   recruitments,
   selectedRecruitmentId,
   isRecruitmentsLoading,
+  isFinalizing,
   compact = false,
   part,
   status,
@@ -87,7 +91,7 @@ export default function ApplicantFilters({
       <select
         value={selectedRecruitmentId}
         onChange={(event) => onRecruitmentChange(event.target.value)}
-        disabled={isRecruitmentsLoading || recruitments.length === 0}
+        disabled={isFinalizing || isRecruitmentsLoading || recruitments.length === 0}
         className={`min-w-0 w-full rounded-lg border border-[#535968] bg-[#3a3f4d] px-3 text-white outline-none focus:border-main-1 disabled:opacity-60 ${
           compact ? "h-10 text-xs" : "h-11 text-sm"
         }`}
@@ -95,6 +99,9 @@ export default function ApplicantFilters({
         {isRecruitmentsLoading && <option value="">모집 목록 불러오는 중...</option>}
         {!isRecruitmentsLoading && recruitments.length === 0 && (
           <option value="">모집 목록 없음</option>
+        )}
+        {!isRecruitmentsLoading && recruitments.length > 0 && !selectedRecruitmentId && (
+          <option value="" disabled>모집을 선택해 주세요</option>
         )}
         {!isRecruitmentsLoading &&
           recruitments.map((item) => (
@@ -159,7 +166,7 @@ export default function ApplicantFilters({
       <button
         type="button"
         onClick={onApply}
-        disabled={!selectedRecruitmentId}
+        disabled={isFinalizing || isRecruitmentsLoading || !selectedRecruitmentId}
         className={`rounded-lg bg-main-1 font-semibold disabled:opacity-60 ${
           compact ? "h-10 w-full px-4 text-xs" : "h-11 px-5 text-sm"
         }`}
