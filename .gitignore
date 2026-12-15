@@ -23,6 +23,7 @@ api-docs.json
 /release/
 
 # misc
+/.omx/
 .DS_Store
 *.pem
 
