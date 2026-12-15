@@ -106,8 +106,11 @@ export default function InterviewCandidatesListPage() {
   const viewMeta = getApplicantManagementViewMeta(activeView);
   const [recruitments, setRecruitments] = useState<AdminRecruitmentListItem[]>([]);
   const [isRecruitmentsLoading, setIsRecruitmentsLoading] = useState(false);
-  /** 조회 전 선택값은 URL의 적용된 모집과 분리합니다. */
-  const [selectedRecruitmentId, setSelectedRecruitmentId] = useState("");
+  /** 미조회 선택값은 사용자가 변경할 당시의 모집에서만 유효합니다. */
+  const [recruitmentDraft, setRecruitmentDraft] = useState<{
+    baseId: number | null;
+    value: string;
+  } | null>(null);
   const [part, setPart] = useState<"ALL" | AdminApplyPart>("ALL");
   const [evaluationFilter, setEvaluationFilter] =
     useState<AdminEvaluationFilter>("ALL");
@@ -127,7 +130,10 @@ export default function InterviewCandidatesListPage() {
   const [pendingLoad, setPendingLoad] =
     useState<PendingPassLoad<AdminFinalPendingPassListResponse> | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [canManageDecisions, setCanManageDecisions] = useState(false);
+  /** 권한 조회 중에는 거절 안내를 숨기고 조회 실패와 권한 없음을 구분합니다. */
+  const [decisionPermission, setDecisionPermission] = useState<
+    "loading" | "allowed" | "denied" | "error"
+  >("loading");
   /** 버튼이 다시 렌더링되기 전의 연속 클릭도 차단합니다. */
   const finalizeInFlight = useRef(false);
   const [isFinalizeLoading, setIsFinalizeLoading] = useState(false);
@@ -152,6 +158,11 @@ export default function InterviewCandidatesListPage() {
   );
   /** 잘못된 쿼리는 명시적으로 모집을 다시 조회하기 전까지 비워 둡니다. */
   const recruitmentId = selectedRecruitment?.recruitmentId ?? null;
+  /** 최초 진입과 이력 이동 시 이전 모집의 선택값을 한 프레임도 노출하지 않습니다. */
+  const selectedRecruitmentId =
+    recruitmentDraft?.baseId === recruitmentId
+      ? recruitmentDraft.value
+      : String(recruitmentId ?? "");
   /** 페이지 이동과 상세 열기 중에도 미조회 선택값을 유지합니다. */
   const isRecruitmentDirty =
     recruitmentId !== null && selectedRecruitmentId !== String(recruitmentId);
@@ -177,7 +188,7 @@ export default function InterviewCandidatesListPage() {
     selectedRecruitmentId,
     pendingCount:
       activeView === "FINAL_PENDING" ? currentPending?.page.totalElements : undefined,
-    canManageDecisions,
+    canManageDecisions: decisionPermission === "allowed",
     isEvaluating: isInterviewEvaluating,
     isBusy:
       isRecruitmentsLoading || isPendingPageChanging || isLoading || isFinalizeLoading,
@@ -199,14 +210,17 @@ export default function InterviewCandidatesListPage() {
   useEffect(() => {
     let mounted = true;
 
+    /** 프로필에서 확정 권한을 확인하고 실패 시 재시도 방법을 안내합니다. */
     const loadPermissions = async () => {
       try {
         const profile = await getMyInfo();
         if (!mounted) return;
-        setCanManageDecisions(canManageApplicantDecisions(profile));
+        setDecisionPermission(
+          canManageApplicantDecisions(profile) ? "allowed" : "denied",
+        );
       } catch {
         if (!mounted) return;
-        setCanManageDecisions(false);
+        setDecisionPermission("error");
       }
     };
 
@@ -241,7 +255,7 @@ export default function InterviewCandidatesListPage() {
   }, []);
 
   useEffect(() => {
-    setSelectedRecruitmentId(String(recruitmentId ?? ""));
+    setRecruitmentDraft(null);
     setActionError("");
     setActionMessage("");
   }, [recruitmentId]);
@@ -572,6 +586,7 @@ export default function InterviewCandidatesListPage() {
     }
   };
 
+  /** 예비 합격자 페이지를 전환하는 동안에는 빈 목록 대신 로딩 상태를 표시합니다. */
   const renderTable = (compact: boolean) => {
     if (activeView === "INTERVIEW_CANDIDATES") {
       return (
@@ -590,7 +605,11 @@ export default function InterviewCandidatesListPage() {
       return (
         <FinalPendingPassTable
           result={finalPendingResult}
-          isLoading={isLoading}
+          isLoading={
+            isLoading ||
+            isPendingPageChanging ||
+            (recruitmentId !== null && !currentPending && !error)
+          }
           hasRecruitmentId={Boolean(recruitmentId)}
           selectedApplicationId={compact ? selectedApplicationId : null}
           compact={compact}
@@ -622,7 +641,9 @@ export default function InterviewCandidatesListPage() {
         compact={compact}
         part={showPartFilter ? part : undefined}
         evaluationFilter={showEvaluationFilter ? evaluationFilter : undefined}
-        onRecruitmentChange={setSelectedRecruitmentId}
+        onRecruitmentChange={(value) =>
+          setRecruitmentDraft({ baseId: recruitmentId, value })
+        }
         onPartChange={
           showPartFilter
             ? (nextPart) => {
@@ -691,6 +712,14 @@ export default function InterviewCandidatesListPage() {
           유효하지 않은 모집 ID입니다. 모집을 선택한 뒤 ‘조회’를 눌러 주세요.
         </p>
       )}
+      {activeView === "FINAL_PENDING" &&
+        (decisionPermission === "denied" || decisionPermission === "error") && (
+          <p role="status" className="mt-3 text-sm text-gray-4">
+            {decisionPermission === "denied"
+              ? "합격을 일괄 확정할 권한이 없습니다."
+              : "확정 권한을 확인하지 못했습니다. 페이지를 새로고침해 주세요."}
+          </p>
+        )}
       {activeView === "FINAL_PENDING" && isRecruitmentDirty && (
         <p role="status" className="mt-3 text-sm text-[#ff9ea8]">
           모집 조건이 변경되었습니다. 먼저 ‘조회’를 눌러 목록을 갱신한 뒤 확정해 주세요.

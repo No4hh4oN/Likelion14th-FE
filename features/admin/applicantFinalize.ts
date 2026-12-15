@@ -18,11 +18,13 @@ export function resolveRecruitment(
   recruitments: AdminRecruitmentListItem[],
 ) {
   if (values.length > 1) return null;
-  /** 정수로 변환되는 소수·지수 표기와 공백도 거부합니다. */
+  /** 명시된 값은 원문을 보존하고 생략된 경우에만 기본 모집 ID를 사용합니다. */
   const value = values[0] ?? String(recruitments[0]?.recruitmentId);
   /** API에서 정확하게 표현 가능한 양의 정수 ID만 허용합니다. */
   const id = Number(value);
-  if (!Number.isSafeInteger(id) || id <= 0 || value !== String(id)) return null;
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  // 정수로 변환되는 소수·지수 표기와 공백도 원문 대조로 거부합니다.
+  if (value !== String(id)) return null;
   return recruitments.find((item) => item.recruitmentId === id) ?? null;
 }
 
@@ -34,7 +36,15 @@ export type PendingPassLoad<T> = {
   result: T;
 };
 
-/** 조회 조건이 바뀐 직후에도 이전 목록의 인원으로 확정할 수 없도록 합니다. */
+/**
+ * 조회 조건이 바뀐 직후에도 이전 목록의 인원으로 확정할 수 없도록 합니다.
+ *
+ * @param load 마지막으로 성공한 예비 합격자 조회의 조건과 응답
+ * @param recruitmentId 현재 목록에 적용된 모집 ID 또는 미선택 시 null
+ * @param page 0부터 시작하는 현재 목록 페이지 번호
+ * @param reloadToken 같은 모집과 페이지의 재조회를 구분하는 갱신 차수
+ * @returns 모든 조건이 일치하는 응답 또는 현재 조회 결과가 없으면 undefined
+ */
 export function getCurrentPendingResult<T>(
   load: PendingPassLoad<T> | null,
   recruitmentId: number | null,
