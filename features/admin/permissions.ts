@@ -69,6 +69,8 @@ function hasApplicantDecisionRole(role: UserRole): boolean {
 
 /**
  * 사용자가 admin 페이지에 접근할 수 있는지 확인합니다.
+ * 공통공간 가드와 달리 과거 기수의 STAFF·ADMIN 역할이 비활성(active=false)인
+ * 사용자에게도 관리자 화면 진입을 허용합니다. 데이터 접근의 최종 인가는 백엔드가 담당합니다.
  *
  * @param profile 로그인한 사용자 프로필
  * @returns admin 접근 권한이 있으면 true

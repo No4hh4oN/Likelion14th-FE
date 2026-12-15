@@ -7,6 +7,21 @@ const COMMON_SPACE_IMAGE_CDN_HOSTNAME = "cdn.syu-likelion.org";
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: __dirname,
+  /** 기존 공통공간 링크의 하위 경로를 유지해 새 주소로 영구 이동합니다. */
+  async redirects() {
+    return [
+      {
+        source: "/14/common-space",
+        destination: "/14/commonSpace",
+        permanent: true,
+      },
+      {
+        source: "/14/common-space/:path*",
+        destination: "/14/commonSpace/:path*",
+        permanent: true,
+      },
+    ];
+  },
   images: {
     qualities: [75, 90, 100],
     remotePatterns: [
