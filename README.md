@@ -30,7 +30,7 @@ API 연동 작업 전에는 팀에서 공유한 `api-docs.json`을 저장소 루
 | `npm run dev` | 로컬 개발 서버 실행 |
 | `npm run lint` | ESLint 검사 |
 | `npm run build` | Next.js 프로덕션 빌드 및 `.next/standalone/` 생성 |
-| `npm run package:standalone` | Windows PowerShell에서 반드시 `npm.cmd run build`를 먼저 실행한 뒤 `npm run package:standalone`을 실행합니다. 정적 파일을 포함한 `release/frontend-standalone.zip`이 생성됩니다. |
+| `npm run package:standalone` | Windows, Linux, macOS 공용 명령입니다. 반드시 같은 환경에서 `npm run build`를 먼저 실행합니다. `.env*`를 제외하고 정적 파일을 포함한 `release/frontend-standalone.zip`이 생성됩니다. |
 
 `eslint-suppressions.json`은 의존성 업데이트 시점의 React Hooks 위반 건수를 파일별·규칙별로 기록합니다. 이 건수를 초과하면 린트가 실패합니다. 기존 위반을 수정한 뒤에는 `npm run lint -- --prune-suppressions`로 해결된 항목을 정리합니다.
 
