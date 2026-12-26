@@ -4,10 +4,33 @@ import Image from "next/image"
 import Link from "next/link"
 import { FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import { isAxiosError } from "axios"
 import { login } from "@/features/public/api"
+import { AUTH_REDIRECT_PARAM, resolveSafeRedirectPath } from "@/lib/authRedirect"
 
 const REMEMBER_LOGIN_ID_KEY = "rememberLoginId"
 
+/** 아이디나 비밀번호가 맞지 않아 로그인이 거절되었을 때의 안내 문구입니다. */
+const INVALID_CREDENTIALS_MESSAGE = "아이디 또는 비밀번호가 올바르지 않습니다."
+/** 서버 장애나 연결 문제로 로그인하지 못했을 때의 안내 문구입니다. */
+const LOGIN_UNAVAILABLE_MESSAGE = "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+
+/**
+ * 로그인 실패 원인에 맞는 안내 문구를 고릅니다.
+ *
+ * @param error 로그인 요청에서 발생한 예외
+ * @returns 400·401이면 인증 실패 안내, 5xx·네트워크 오류·시간 초과 등 나머지는 장애 안내
+ */
+function getLoginErrorMessage(error: unknown): string {
+    const status = isAxiosError(error) ? error.response?.status : undefined
+    return status === 400 || status === 401
+        ? INVALID_CREDENTIALS_MESSAGE
+        : LOGIN_UNAVAILABLE_MESSAGE
+}
+
+/**
+ * 로그인 화면입니다. 로그인하면 `next` 쿼리의 내부 경로로 돌아가고, 없거나 안전하지 않으면 메인으로 이동합니다.
+ */
 export default function LoginPageFeature() {
     const router = useRouter()
     const [loginId, setLoginId] = useState("")
@@ -18,6 +41,7 @@ export default function LoginPageFeature() {
     const authInputClass =
         "h-12.5 w-80.75 rounded-[14px] border border-[#484d5a] bg-gray-6 px-6 text-base text-gray-4 outline-none md:h-20 md:w-122 md:rounded-2xl md:text-xl"
 
+    /** 로그인을 요청하고 성공하면 원래 보려던 화면으로, 실패하면 원인에 맞는 안내로 이어 갑니다. */
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
         setErrorMessage("")
@@ -25,10 +49,14 @@ export default function LoginPageFeature() {
 
         try {
             await login({ loginId, password })
-            router.push("/")
+            router.push(
+                resolveSafeRedirectPath(
+                    new URLSearchParams(window.location.search).get(AUTH_REDIRECT_PARAM),
+                ),
+            )
             router.refresh()
-        } catch {
-            setErrorMessage("아이디 또는 비밀번호를 확인해 주세요.")
+        } catch (error) {
+            setErrorMessage(getLoginErrorMessage(error))
         } finally {
             setIsSubmitting(false)
         }
@@ -112,7 +140,7 @@ export default function LoginPageFeature() {
                         />
                     </label>
 
-                    {errorMessage ? <p className="text-sm text-[#ff9b43]">{errorMessage}</p> : null}
+                    {errorMessage ? <p role="alert" className="text-sm text-[#ff9b43]">{errorMessage}</p> : null}
 
                     <div className="flex items-center justify-center gap-2 text-sm font-normal text-gray-2 md:text-base">
                         <Link href="/findid">아이디 찾기</Link>|<Link href="/findpw">비밀번호 재설정</Link>|<Link href="/signup">회원가입</Link>

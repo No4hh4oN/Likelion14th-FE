@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { getActiveRecruitment } from "@/features/public/home/api";
+import { buildAuthRedirectUrl, isLoginRequired } from "@/lib/authRedirect";
+import { getAccessToken } from "@/lib/axios";
 import {
   getApplicationForResult,
   getDashboardForResult,
@@ -109,10 +111,12 @@ const getAnnouncementMeta = (
 
 /**
  * 결과 확인 상세 페이지 진입 전 보여주는 엔트리 화면입니다.
+ * 로그인하지 않은 방문자에게는 공개된 발표 일정과 함께 로그인 안내를 보여줍니다.
  *
- * @returns 결과 발표 안내와 상세 페이지 진입 버튼
+ * @returns 결과 발표 안내와 상세 페이지 진입 버튼 또는 로그인 이동 버튼
  */
 export default function ResultEntryPage() {
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const requestedApplicationId = useMemo(() => {
     const raw = searchParams.get("applicationId");
@@ -138,11 +142,22 @@ export default function ResultEntryPage() {
   const [status, setStatus] = useState<ResultStatus | null>(null);
   const [isLoadingEntryData, setIsLoadingEntryData] = useState(true);
   const [loadErrorMessage, setLoadErrorMessage] = useState("");
+  /** 토큰이 없거나 세션이 만료되어 결과 확인 버튼 대신 로그인 안내를 보여야 하는지 여부입니다. */
+  const [needsLogin, setNeedsLogin] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
 
+    /**
+     * 발표 일정과 지원 상태를 불러오고, 로그인이 필요한 상태와 일반 조회 실패를 나눠 처리합니다.
+     * 로그인하지 않았으면 공개된 모집 정보만 조회합니다.
+     */
     const loadEntryData = async () => {
+      /** 조회를 시작할 때의 로그인 여부입니다. 회원 전용 API의 호출 여부를 결정합니다. */
+      const isLoggedIn = getAccessToken() !== null;
+      setNeedsLogin(!isLoggedIn);
+      setRecruitmentInfo(null);
+      setStatus(null);
       setIsLoadingEntryData(true);
       setLoadErrorMessage("");
 
@@ -151,6 +166,11 @@ export default function ResultEntryPage() {
         let statusFromApplication: ResultStatus | null = null;
 
         if (!recruitmentId && requestedApplicationId) {
+          if (!isLoggedIn) {
+            // 지원서가 속한 모집은 로그인해야 알 수 있어 다른 모집의 일정을 대신 표시하지 않습니다.
+            return;
+          }
+
           const application = await getApplicationForResult(
             requestedApplicationId,
           );
@@ -169,7 +189,14 @@ export default function ResultEntryPage() {
 
         const [nextRecruitmentInfo, nextDashboard] = await Promise.all([
           getRecruitmentInfo(recruitmentId),
-          getDashboardForResult(recruitmentId).catch(() => null),
+          isLoggedIn
+            ? getDashboardForResult(recruitmentId).catch((error: unknown) => {
+                if (isMounted && isLoginRequired(error, getAccessToken())) {
+                  setNeedsLogin(true);
+                }
+                return null;
+              })
+            : null,
         ]);
 
         if (!isMounted) {
@@ -190,6 +217,11 @@ export default function ResultEntryPage() {
         );
       } catch (error) {
         if (!isMounted) {
+          return;
+        }
+
+        if (isLoginRequired(error, getAccessToken())) {
+          setNeedsLogin(true);
           return;
         }
 
@@ -251,16 +283,19 @@ export default function ResultEntryPage() {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[35%] bg-linear-to-t from-background to-transparent" />
         </div>
 
-        <p className="mt-8 text-[20px] font-medium text-white lg:text-[24px]">
-          {isLoadingEntryData ? (
-            <span className="inline-flex items-center gap-3 text-white/75">
-              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-main-3 lg:h-3 lg:w-3" />
-              발표 일시 확인 중...
-            </span>
-          ) : (
-            `${announcementMeta.label} : ${announcementMeta.announcedAtText}`
-          )}
-        </p>
+        {/* 로그인 전에는 일정을 조회하지 못할 수 있어, 확인한 일정이 있을 때만 표시합니다. */}
+        {isLoadingEntryData || !needsLogin || recruitmentInfo ? (
+          <p className="mt-8 text-[20px] font-medium text-white lg:text-[24px]">
+            {isLoadingEntryData ? (
+              <span className="inline-flex items-center gap-3 text-white/75">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-main-3 lg:h-3 lg:w-3" />
+                발표 일시 확인 중...
+              </span>
+            ) : (
+              `${announcementMeta.label} : ${announcementMeta.announcedAtText}`
+            )}
+          </p>
+        ) : null}
 
         {loadErrorMessage ? (
           <p className="mt-4 text-[14px] text-[#FFD9A0] lg:text-[18px]">
@@ -268,11 +303,26 @@ export default function ResultEntryPage() {
           </p>
         ) : null}
 
+        {needsLogin ? (
+          <div className="mt-8 break-keep">
+            <h2 className="text-[20px] font-bold text-main-3 lg:text-[28px]">
+              로그인이 필요합니다.
+            </h2>
+            <p className="mt-2 text-[14px] text-white/80 lg:text-[18px]">
+              지원 결과를 확인하려면 먼저 로그인해 주세요.
+            </p>
+          </div>
+        ) : null}
+
         <Link
-          href={checkHref}
-          className="mt-8 inline-flex tems-center justify-center rounded-full bg-main-1 px-11.75 py-4.5 lg:px-33 lg:py-4.75 text-[14px] font-bold text-white-1 transition hover:bg-[#2289E6] lg:mt-10 lg:text-[36px]"
+          href={
+            needsLogin
+              ? buildAuthRedirectUrl(`${pathname}?${searchParams}`)
+              : checkHref
+          }
+          className="mt-8 inline-flex items-center justify-center rounded-full bg-main-1 px-11.75 py-4.5 lg:px-33 lg:py-4.75 text-[14px] font-bold text-white-1 transition hover:bg-[#2289E6] lg:mt-10 lg:text-[36px]"
         >
-          결과 확인하기
+          {needsLogin ? "로그인하러 가기" : "결과 확인하기"}
         </Link>
       </div>
     </section>

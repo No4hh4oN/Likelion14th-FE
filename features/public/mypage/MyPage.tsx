@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { buildAuthRedirectUrl } from "@/lib/authRedirect";
+import { isAuthFailureError } from "@/lib/authSession";
 import { getAccessToken } from "@/lib/axios";
 import { logout } from "@/features/public/api";
 
@@ -96,6 +98,10 @@ function mapProfileToMyPageUser(profile: MyPageUserApiResponse): MyPageUser {
   };
 }
 
+/**
+ * 로그인한 회원의 프로필과 하위 메뉴를 보여 주는 마이페이지입니다.
+ * 로그인하지 않았거나 세션이 만료되었으면 복귀 경로와 함께 로그인 화면으로 보냅니다.
+ */
 export default function MyPage() {
   const router = useRouter();
   const [currentSection, setCurrentSection] =
@@ -114,7 +120,9 @@ export default function MyPage() {
         setIsAuthenticated(false);
         setIsProfileLoading(false);
       }
-      router.replace("/auth");
+      router.replace(
+        buildAuthRedirectUrl(window.location.pathname + window.location.search),
+      );
 
       return () => {
         isMounted = false;
@@ -123,6 +131,7 @@ export default function MyPage() {
 
     setIsAuthenticated(true);
 
+    /** 회원 정보를 조회하고, 실패하면 회원 정보를 비운 뒤 로그인 화면으로 이동합니다. */
     const fetchMyProfile = async () => {
       setIsProfileLoading(true);
 
@@ -132,13 +141,20 @@ export default function MyPage() {
           return;
         }
         setUser(mapProfileToMyPageUser(response));
-      } catch {
+      } catch (error) {
         if (!isMounted) {
           return;
         }
         setIsAuthenticated(false);
         setUser(null);
-        router.replace("/auth");
+        // 서버 장애에 복귀 경로를 전달하면 로그인할 때마다 같은 실패로 되돌아오므로 인증 실패만 전달합니다.
+        router.replace(
+          isAuthFailureError(error)
+            ? buildAuthRedirectUrl(
+                window.location.pathname + window.location.search,
+              )
+            : "/auth",
+        );
       } finally {
         if (isMounted) {
           setIsProfileLoading(false);

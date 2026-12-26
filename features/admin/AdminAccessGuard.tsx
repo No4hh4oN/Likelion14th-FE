@@ -1,6 +1,7 @@
 "use client";
 
 import { getMyInfo } from "@/features/public/api";
+import { buildAuthRedirectUrl } from "@/lib/authRedirect";
 import { isAuthFailureError } from "@/lib/authSession";
 import { getSessionKey, subscribeAuthChange } from "@/lib/axios";
 import { useRouter } from "next/navigation";
@@ -61,7 +62,11 @@ function AdminSessionVerifier({ children }: AdminAccessGuardProps) {
         }
 
         if (isAuthFailureError(error)) {
-          router.replace("/auth");
+          router.replace(
+            buildAuthRedirectUrl(
+              window.location.pathname + window.location.search,
+            ),
+          );
           return;
         }
 
@@ -108,7 +113,8 @@ function AdminSessionVerifier({ children }: AdminAccessGuardProps) {
 
 /**
  * 로그인 상태와 admin 접근 권한을 확인한 뒤 admin 하위 화면을 렌더링합니다.
- * 이 탭이나 다른 탭에서 로그아웃, 세션 만료, 계정 전환이 발생하면 하위 화면을 즉시 제거합니다.
+ * 이 탭이나 다른 탭에서 로그아웃, 세션 만료, 계정 전환이 발생하면 하위 화면을 즉시 제거하고,
+ * 로그인 후 보던 화면으로 돌아올 수 있도록 현재 경로를 로그인 화면에 전달합니다.
  */
 export default function AdminAccessGuard({ children }: AdminAccessGuardProps) {
   const router = useRouter();
@@ -121,7 +127,9 @@ export default function AdminAccessGuard({ children }: AdminAccessGuardProps) {
 
   useEffect(() => {
     if (sessionKey === null) {
-      router.replace("/auth");
+      router.replace(
+        buildAuthRedirectUrl(window.location.pathname + window.location.search),
+      );
     }
   }, [router, sessionKey]);
 
