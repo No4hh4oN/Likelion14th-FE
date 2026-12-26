@@ -6,6 +6,7 @@
 
 - Next.js App Router, TypeScript, React 기반 프로젝트입니다.
 - `app/`은 라우팅과 레이아웃만 담당하고, 실제 화면/비즈니스 로직은 `features/` 아래 도메인 단위로 둡니다.
+- 지원서 작성 화면(`features/public/apply/`)은 `page.tsx`에서 조립만 하고, 조회·저장·업로드는 `hooks/`, 입력 섹션은 `components/`, 순수 변환은 `applicationForm.ts` 등 최상위 모듈에 둡니다. 모든 쓰기 요청은 `useApplicationSession`의 `runWrite`로 실행합니다.
 - 여러 영역에서 재사용되는 레이아웃, UI, 유틸은 기존 위치와 패턴을 먼저 확인한 뒤 `components/` 또는 `lib/`로 분리합니다.
 - 기존 사용자 변경사항을 되돌리지 않습니다. 작업 범위와 무관한 파일은 수정하지 않습니다.
 
