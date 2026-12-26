@@ -1,3 +1,4 @@
+import { formatKst, isKstPast } from "@/lib/dateTime";
 import { safeDecodeURIComponent } from "@/lib/safeDecode";
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
@@ -88,19 +89,12 @@ export function mapAssignmentTrackToCommonSpacePartId(
 
 /**
  * 과제 마감 시각 문자열을 카드 헤더용 형식으로 변환한다.
+ *
+ * @param deadlineAt 서버에서 받은 마감 시각
+ * @returns 한국 시간 기준 `마감 YYYY-MM-DD` 문구. 해석할 수 없으면 `마감 -`
  */
 export function formatAssignmentDeadline(deadlineAt: string) {
-  const date = new Date(deadlineAt);
-
-  if (Number.isNaN(date.getTime())) {
-    return `마감 ${deadlineAt}`;
-  }
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `마감 ${year}-${month}-${day}`;
+  return `마감 ${formatKst(deadlineAt, "YYYY-MM-DD")}`;
 }
 
 /**
@@ -114,19 +108,6 @@ function resolveAssignmentSubmissionApiStatus(
   }
 
   return submission?.submitted ? "PENDING" : "NOT_SUBMITTED";
-}
-
-/**
- * 과제가 이미 마감되었는지 판별한다.
- */
-function isAssignmentDeadlinePassed(deadlineAt: string, now: Date) {
-  const deadlineDate = new Date(deadlineAt);
-
-  if (Number.isNaN(deadlineDate.getTime())) {
-    return false;
-  }
-
-  return deadlineDate.getTime() < now.getTime();
 }
 
 /**
@@ -224,7 +205,7 @@ export function toAssignmentSubmissionState(
     return "submitted";
   }
 
-  return deadlineAt && isAssignmentDeadlinePassed(deadlineAt, now)
+  return deadlineAt && isKstPast(deadlineAt, now)
     ? "closed"
     : "notSubmitted";
 }
@@ -286,7 +267,8 @@ export function toCommonSpaceAssignmentListItem(
 ): CommonSpaceAssignmentListItem {
   const submission = lookup.status === "loaded" ? lookup.submission : null;
   const submissionStatus = resolveAssignmentSubmissionApiStatus(submission);
-  const isDeadlinePassed = isAssignmentDeadlinePassed(project.deadline, now);
+  /** 마감이 지나 다시 제출할 수 없는지 여부다. */
+  const isDeadlinePassed = isKstPast(project.deadline, now);
   const submissionState =
     lookup.status === "failed"
       ? "unknown"

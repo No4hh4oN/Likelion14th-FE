@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatKst } from "@/lib/dateTime";
 import {
   DEFAULT_UPLOAD_RULE,
   getUploadErrorMessage,
@@ -24,18 +25,14 @@ type PartFilter = "ALL" | "FRONTEND" | "BACKEND" | "AI_ML" | "PM_DESIGN" | "ETC"
 const CATEGORY_OPTIONS: CategoryFilter[] = ["ALL", "NOTICE", "SESSION_DATA"];
 const PART_OPTIONS: PartFilter[] = ["ALL", "FRONTEND", "BACKEND", "AI_ML", "PM_DESIGN", "ETC"];
 
+/**
+ * 서버 일시를 공지 목록의 `YYYY. MM. DD. HH:mm` 형식으로 표시합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 문구. 해석할 수 없으면 `-`
+ */
 function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("ko-KR", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Seoul",
-  }).format(date);
+  return formatKst(value, "YYYY. MM. DD. HH:mm");
 }
 
 /**

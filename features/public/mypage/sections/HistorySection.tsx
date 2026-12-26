@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isFinalResultPhase } from "@/features/public/recruitmentPhase";
+import { formatKst, toKstTimestamp } from "@/lib/dateTime";
 import {
   getDashboard,
   getMyApplicationHistory,
@@ -25,6 +26,15 @@ type HistoryDisplayRow = {
   record: ApplicationHistoryItem;
   stage: HistoryDisplayStage;
 };
+
+/**
+ * 지원 이력의 일시를 표의 `YY.MM.DD HH:mm` 형식으로 표시합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 문구. 비어 있거나 해석할 수 없으면 `-`
+ */
+const formatDateTime = (value: string | null | undefined) =>
+  formatKst(value, "YY.MM.DD HH:mm");
 
 export default function HistorySection({ onBack }: HistorySectionProps) {
   const router = useRouter();
@@ -130,39 +140,12 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
     };
   }, []);
 
+  /** 임시저장을 제외하고 최근에 수정한 순서로 정렬한 지원 이력입니다. */
   const visibleRecords = useMemo(() => {
     return historyItems
       .filter((item) => item.status !== "DRAFT")
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      .sort((a, b) => toKstTimestamp(b.updatedAt, 0) - toKstTimestamp(a.updatedAt, 0));
   }, [historyItems]);
-
-  const formatDateTime = (value: string | null | undefined) => {
-    if (!value) {
-      return "-";
-    }
-
-    const parsed = Date.parse(value);
-    if (!Number.isFinite(parsed)) {
-      return value;
-    }
-
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Seoul",
-      year: "2-digit",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(new Date(parsed));
-
-    const getPart = (type: Intl.DateTimeFormatPartTypes) =>
-      parts.find((part) => part.type === type)?.value ?? "";
-
-    return `${getPart("year")}.${getPart("month")}.${getPart("day")} ${getPart(
-      "hour",
-    )}:${getPart("minute")}`;
-  };
 
   const getDashboardForRecord = (record: ApplicationHistoryItem) =>
     dashboardByRecruitment[record.recruitmentId];
@@ -237,6 +220,13 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
   const shouldShowScrollHint =
     isHistoryTableScrollable && !hasScrolledHistoryTable;
 
+  /**
+   * 지원 이력 한 줄에 수정 버튼과 결과 확인 버튼을 표시할지 판단합니다.
+   *
+   * @param record 확인할 지원 이력
+   * @param stage 서류 줄인지 면접 줄인지 여부
+   * @returns 버튼별 표시 여부. 발표 시각이나 서버 시각을 해석할 수 없으면 발표 전으로 봅니다.
+   */
   const getActionVisibility = (
     record: ApplicationHistoryItem,
     stage: HistoryDisplayStage,
@@ -247,10 +237,13 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
     const normalizedStatus = getNormalizedStatus(record);
     const hasFinalResult = normalizedStatus.startsWith("FINAL_");
     const canShowResultByDashboard = dashboard?.documentResult.visible === true;
-    const docResultAt = Date.parse(recruitmentDetail?.docResultAt ?? "");
-    const finalResultAt = Date.parse(recruitmentDetail?.finalResultAt ?? "");
-    const serverTime = Date.parse(
-      recruitmentDetail?.serverTime ?? dashboard?.serverTime ?? "",
+    /** 서류 결과 발표 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
+    const docResultAt = toKstTimestamp(recruitmentDetail?.docResultAt);
+    /** 최종 결과 발표 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
+    const finalResultAt = toKstTimestamp(recruitmentDetail?.finalResultAt);
+    /** 기기 시계 대신 발표 여부를 판단할 서버 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
+    const serverTime = toKstTimestamp(
+      recruitmentDetail?.serverTime ?? dashboard?.serverTime,
     );
     const hasReachedDocResultAt =
       Number.isFinite(docResultAt) &&

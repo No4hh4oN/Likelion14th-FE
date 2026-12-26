@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import {
+  formatKst,
+  isValidKstDateTime,
+  toKstTimestamp,
+} from "@/lib/dateTime";
 import { getActiveRecruitment } from "./home/api";
 import type { ActiveRecruitmentResponse } from "./home/types";
 import { isDocumentOpenPhase } from "./recruitmentPhase";
@@ -54,57 +59,36 @@ export const RECRUITMENT_NOTICE = {
 } as const;
 
 /**
- * 서버 날짜 문자열 패턴입니다. 초와 타임존은 생략할 수 있습니다.
- */
-const DATE_TIME_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
-
-/**
  * setTimeout이 지원하는 최대 지연 시간(ms)입니다. 넘기면 즉시 실행되므로 나눠서 기다립니다.
  */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /**
- * 타임존이 없는 서버 날짜를 한국 시간으로 간주해 파싱합니다.
- * Date.parse는 2월 30일을 3월 2일로 보정하므로, 실제로 존재하는 날짜와 시각인지 먼저 확인합니다.
+ * 모집 시작·마감 시각을 비교용 타임스탬프로 변환합니다. 시각이 없는 날짜는 0시 마감으로 오인하지 않도록 거부합니다.
  *
  * @param value 서버에서 받은 날짜 문자열
  * @returns 타임스탬프(ms), 값이 없거나 형식이 잘못됐거나 달력에 없는 날짜면 NaN
  */
-function parseKstDateTime(value: string | null | undefined) {
-  const match = value ? DATE_TIME_PATTERN.exec(value) : null;
-  if (!match) {
-    return Number.NaN;
-  }
-
-  const [text, year, month, day, hour, minute, second = "00", timeZone] = match;
-  const calendarDate = new Date(
-    Date.UTC(+year, +month - 1, +day, +hour, +minute, +second),
-  );
-  // 범위를 벗어난 값은 다음 단위로 넘어가므로 원래 값과 달라집니다.
-  if (
-    calendarDate.toISOString().slice(0, 19) !==
-    `${year}-${month}-${day}T${hour}:${minute}:${second}`
-  ) {
-    return Number.NaN;
-  }
-
-  return Date.parse(timeZone ? text : `${text}+09:00`);
+function toRecruitmentTime(value: string | null | undefined) {
+  return isValidKstDateTime(value) ? toKstTimestamp(value) : Number.NaN;
 }
 
 /**
  * 모집 일정이 유효한지 확인해 지원 가능 구간으로 변환합니다.
+ * 홈·FAQ의 모집 안내와 지원서 작성 화면이 같은 기준으로 판정하도록 함께 사용합니다.
  *
  * @param startAt 모집 시작 시각
  * @param endAt 모집 마감 시각
  * @returns 모집 기간, 일정이 없거나 형식이 잘못됐거나 시작이 마감보다 빠르지 않으면 null
  */
-function parseRecruitmentPeriod(
+export function parseRecruitmentPeriod(
   startAt: string | null | undefined,
   endAt: string | null | undefined,
 ): RecruitmentPeriod | null {
-  const start = parseKstDateTime(startAt);
-  const end = parseKstDateTime(endAt);
+  /** 모집 시작 시각(ms)입니다. 해석할 수 없으면 NaN이라 아래 비교가 false가 됩니다. */
+  const start = toRecruitmentTime(startAt);
+  /** 모집 마감 시각(ms)입니다. 해석할 수 없으면 NaN이라 아래 비교가 false가 됩니다. */
+  const end = toRecruitmentTime(endAt);
 
   return start < end ? { start, end, lastOpenAt: end - 1 } : null;
 }
@@ -116,20 +100,10 @@ function parseRecruitmentPeriod(
  * @returns 화면 문구 조합에 사용할 월, 일, 한 글자 요일
  */
 export function getKstDateParts(timestamp: number) {
-  const parts = new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    month: "numeric",
-    day: "numeric",
-    weekday: "short",
-  }).formatToParts(timestamp);
-  /** 지정한 종류의 날짜 조각을 찾습니다. */
-  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-
   return {
-    month: getPart("month"),
-    day: getPart("day"),
-    weekday: getPart("weekday"),
+    month: formatKst(timestamp, "M"),
+    day: formatKst(timestamp, "D"),
+    weekday: formatKst(timestamp, "ddd"),
   };
 }
 
@@ -210,7 +184,7 @@ function applyRecruitment(recruitment: ActiveRecruitmentResponse | null) {
   publishStatus(resolveRecruitmentStatus(recruitment, now));
 
   const upcomingTimes = [recruitment?.startAt, recruitment?.endAt]
-    .map((value) => parseKstDateTime(value))
+    .map((value) => toRecruitmentTime(value))
     .filter((time) => time > now);
   if (upcomingTimes.length > 0) {
     boundaryTimerId = window.setTimeout(

@@ -4,7 +4,7 @@ import {
   TOKEN_REFRESH_UNAVAILABLE_MESSAGE,
 } from "@/lib/authSession";
 import { apiClient } from "@/lib/axios";
-import { isValidKstDateTime } from "./dateTime";
+import { isValidKstDateTime, toKstTimestamp } from "@/lib/dateTime";
 import type {
   ApplicationForResultResponse,
   DashboardForResultResponse,
@@ -339,7 +339,7 @@ const parseInterviewSlotsResponse = (value: unknown): InterviewSlotsResponse => 
   const slots = record.slots
     .map(parseInterviewSlot)
     .filter((slot): slot is InterviewSlot => slot !== null)
-    .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+    .sort((a, b) => toKstTimestamp(a.startAt) - toKstTimestamp(b.startAt));
 
   if (record.slots.length > 0 && slots.length === 0) {
     throw new Error("INVALID_INTERVIEW_SLOTS_RESPONSE");

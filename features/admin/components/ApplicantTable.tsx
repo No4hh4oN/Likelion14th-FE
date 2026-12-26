@@ -1,20 +1,15 @@
+import { formatKst } from "@/lib/dateTime";
 import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import type { AdminApplicationListResponse } from "../type";
 
+/**
+ * 제출 일시를 목록의 좁은 열에 맞춘 `YY. MM. DD. HH:mm` 형식으로 표시합니다.
+ *
+ * @param value 서버에서 받은 제출 일시
+ * @returns 한국 시간 기준 문구. 비어 있거나 해석할 수 없으면 `-`
+ */
 function formatDateTime(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-
-  return new Intl.DateTimeFormat("ko-KR", {
-    year: "2-digit",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Seoul",
-  }).format(date);
+  return formatKst(value, "YY. MM. DD. HH:mm");
 }
 
 function formatSubmittedAtByStatus(status?: string | null, submittedAt?: string | null) {

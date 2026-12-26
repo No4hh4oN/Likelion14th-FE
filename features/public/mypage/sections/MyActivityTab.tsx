@@ -11,6 +11,7 @@ import { buildCommonSpaceViewerDisplayName } from "@/features/public/commonSpace
 import { getCommonSpaceMaterialDetail } from "@/features/public/commonSpace/materials/api";
 import { getCommonSpaceNoticeDetail } from "@/features/public/commonSpace/notices/api";
 import { getCommonSpaceQnaDetail } from "@/features/public/commonSpace/qna/api";
+import { toKstTimestamp } from "@/lib/dateTime";
 import { getMyProfile, getNoticeList, getQnaList } from "../api";
 import type { MyPageUser } from "../types";
 import MyCalendarSection from "./MyCalendarSection";
@@ -248,7 +249,8 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
         }
 
         nextItems.sort(
-          (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          (a, b) =>
+            toKstTimestamp(b.createdAt, 0) - toKstTimestamp(a.createdAt, 0),
         );
 
         setPostItems(nextItems);

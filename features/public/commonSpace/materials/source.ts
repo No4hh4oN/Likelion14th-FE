@@ -1,3 +1,4 @@
+import { toKstTimestamp } from "@/lib/dateTime";
 import {
   createCommonSpaceMaterialComment,
   getCommonSpaceMaterialDetail,
@@ -53,24 +54,12 @@ export function buildCommonSpaceMaterialSummary(content: string) {
 }
 
 /**
- * 세션 자료 작성 시각을 최신순 비교용 숫자로 변환한다.
- *
- * @param createdAt API가 반환한 자료 작성 시각
- * @returns epoch 밀리초. 해석할 수 없는 시각은 가장 오래된 자료로 취급하도록 0을 반환한다.
- */
-function getCommonSpaceMaterialCreatedTime(createdAt: string) {
-  const createdTime = new Date(createdAt).getTime();
-
-  return Number.isNaN(createdTime) ? 0 : createdTime;
-}
-
-/**
  * 세션 자료 목록에서 작성 시각이 최신인 자료만 추린다.
  * 서버 응답 순서와 관계없이 일부만 미리 보여주는 화면에서 최신 자료를 고르는 데 사용한다.
  *
  * @param items 목록 API에서 받은 세션 자료
  * @param limit 화면에 표시할 최대 자료 수
- * @returns 최신순으로 정렬한 자료. 작성 시각이 같으면 서버가 내려준 순서를 유지한다.
+ * @returns 최신순으로 정렬한 자료. 작성 시각이 같으면 서버가 내려준 순서를 유지하고, 해석할 수 없는 시각은 가장 오래된 자료로 취급한다.
  */
 export function getLatestCommonSpaceMaterialItems(
   items: CommonSpaceMaterialListResult["items"],
@@ -79,8 +68,8 @@ export function getLatestCommonSpaceMaterialItems(
   return [...items]
     .sort(
       (leftItem, rightItem) =>
-        getCommonSpaceMaterialCreatedTime(rightItem.createdAt) -
-        getCommonSpaceMaterialCreatedTime(leftItem.createdAt),
+        toKstTimestamp(rightItem.createdAt, 0) -
+        toKstTimestamp(leftItem.createdAt, 0),
     )
     .slice(0, limit);
 }
