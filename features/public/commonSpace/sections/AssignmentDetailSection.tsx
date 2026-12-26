@@ -2,13 +2,18 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AssignmentCard from "../components/AssignmentCard";
 import DetailAttachmentList from "../components/DetailAttachmentList";
 import {
   buildCommonSpaceAssignmentDetailHref,
   buildCommonSpaceHref,
 } from "../config";
+import {
+  ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE,
+  toCancelledAssignmentItem,
+  toSubmittedAssignmentItem,
+} from "../assignments/adapter";
 import { commonSpaceAssignmentApiDataSource } from "../assignments/source";
 import {
   cacheAssignmentSubmissionFiles,
@@ -20,6 +25,10 @@ import type {
   CommonSpaceAssignmentLoadState,
   CommonSpaceAssignmentSubmissionRequest,
 } from "../assignments/types";
+import {
+  useUnconfirmedAssignments,
+  type AssignmentRefreshResult,
+} from "../assignments/useUnconfirmedAssignments";
 import type { CommonSpacePartId } from "../types";
 
 type AssignmentDetailSectionProps = {
@@ -31,6 +40,12 @@ type AssignmentDetailSectionProps = {
  * 과제 상세 섹션이 현재 사용할 데이터 소스다.
  */
 const commonSpaceAssignmentDataSource = commonSpaceAssignmentApiDataSource;
+
+/**
+ * 과제 제출은 성공했지만 제출 정보 재조회에 실패했을 때의 안내 문구다.
+ */
+const ASSIGNMENT_DETAIL_REFRESH_ERROR_MESSAGE =
+  "과제 제출은 완료되었으나 최신 제출 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
 
 /**
  * 과제 상세 날짜 문자열을 화면용 형식으로 변환한다.
@@ -108,9 +123,24 @@ async function getAssignmentDetailSectionData(
 }
 
 /**
- * 과제 상세 레이아웃을 렌더링한다.
+ * 과제 상세 섹션을 렌더링한다.
+ * 다른 과제로 이동하면 새로 마운트해 이전 과제에서 늦게 끝난 제출·취소·조회가 새 화면을 덮지 않게 한다.
  */
-export default function AssignmentDetailSection({
+export default function AssignmentDetailSection(
+  props: AssignmentDetailSectionProps,
+) {
+  return (
+    <AssignmentDetailContent
+      key={`${props.partId}:${props.assignmentId}`}
+      {...props}
+    />
+  );
+}
+
+/**
+ * 과제 한 건의 상세 레이아웃을 렌더링한다.
+ */
+function AssignmentDetailContent({
   partId,
   assignmentId,
 }: AssignmentDetailSectionProps) {
@@ -119,6 +149,11 @@ export default function AssignmentDetailSection({
    */
   const [assignmentDetail, setAssignmentDetail] =
     useState<CommonSpaceAssignmentDetailItem | null>(null);
+
+  /**
+   * 마지막 상세 조회의 순번이다. 다른 과제로 이동하거나 더 늦게 시작한 조회가 있으면 이전 응답을 버린다.
+   */
+  const requestSequenceRef = useRef(0);
 
   /**
    * 이전/다음 글 계산에 사용할 목록 데이터다.
@@ -134,7 +169,7 @@ export default function AssignmentDetailSection({
     useState<CommonSpaceAssignmentLoadState>("idle");
 
   useEffect(() => {
-    let isMounted = true;
+    const requestSequence = ++requestSequenceRef.current;
 
     async function loadAssignmentDetail() {
       setLoadState("loading");
@@ -145,7 +180,7 @@ export default function AssignmentDetailSection({
           assignmentId,
         );
 
-        if (!isMounted) {
+        if (requestSequence !== requestSequenceRef.current) {
           return;
         }
 
@@ -153,7 +188,7 @@ export default function AssignmentDetailSection({
         setAssignmentItems(nextSectionData.assignmentItems);
         setLoadState(nextSectionData.assignmentDetail ? "success" : "empty");
       } catch {
-        if (!isMounted) {
+        if (requestSequence !== requestSequenceRef.current) {
           return;
         }
 
@@ -166,9 +201,38 @@ export default function AssignmentDetailSection({
     loadAssignmentDetail();
 
     return () => {
-      isMounted = false;
+      requestSequenceRef.current += 1;
     };
   }, [assignmentId, partId]);
+
+  /**
+   * 표시 중인 상세를 유지한 채 과제와 내 제출만 다시 조회한다. 실패하면 기존 상세를 그대로 둔다.
+   *
+   * @returns 새로 조회한 과제. 실패하면 null, 더 늦은 조회가 있으면 undefined
+   */
+  async function reloadAssignmentDetail(): Promise<AssignmentRefreshResult> {
+    const requestSequence = ++requestSequenceRef.current;
+    const nextDetail = await commonSpaceAssignmentDataSource
+      .getDetail(assignmentId)
+      .catch(() => null);
+
+    if (requestSequence !== requestSequenceRef.current) {
+      return undefined;
+    }
+
+    if (!nextDetail) {
+      return null;
+    }
+
+    setAssignmentDetail(nextDetail);
+
+    return [nextDetail.assignment];
+  }
+
+  /**
+   * 제출·취소는 끝났지만 최신 제출 정보를 확인하지 못한 상태다.
+   */
+  const unconfirmed = useUnconfirmedAssignments(reloadAssignmentDetail);
 
   /**
    * 현재 과제의 목록 내 위치다.
@@ -229,21 +293,31 @@ export default function AssignmentDetailSection({
   const currentAssignmentDetail = assignmentDetail;
 
   /**
+   * 하단 제출 영역에 표시할 과제다.
+   */
+  const currentAssignment = unconfirmed.resolveItem(
+    currentAssignmentDetail.assignment,
+  );
+
+  /**
    * D-Day 박스를 노출해야 하는지 여부다.
    */
   const shouldShowDdayBox =
-    currentAssignmentDetail.assignment.submissionState === "notSubmitted" ||
-    currentAssignmentDetail.assignment.submissionState === "rejected";
+    currentAssignment.submissionState === "notSubmitted" ||
+    currentAssignment.submissionState === "rejected";
 
   /**
-   * 과제 제출 또는 수정 제출 이후 상세 상태를 새로 불러온다.
+   * 과제를 제출하거나 수정 제출한 뒤 제출 정보를 갱신한다.
+   * 제출 실패만 호출자에게 전달하고, 제출 이후의 재조회 실패는 제출 영역에 따로 안내한다.
+   *
+   * @param payload 제출 본문과 파일
    */
   async function handleAssignmentSubmit(
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
     if (
-      currentAssignmentDetail.assignment.submissionState === "submitted" ||
-      currentAssignmentDetail.assignment.submissionState === "rejected"
+      currentAssignment.submissionState === "submitted" ||
+      currentAssignment.submissionState === "rejected"
     ) {
       await commonSpaceAssignmentDataSource.updateSubmission(
         assignmentId,
@@ -261,31 +335,24 @@ export default function AssignmentDetailSection({
       payload.files.map((file) => ({ name: file.name })),
     );
 
-    const nextSectionData = await getAssignmentDetailSectionData(
-      partId,
-      assignmentId,
+    unconfirmed.complete(
+      "submitted",
+      toSubmittedAssignmentItem(currentAssignment, payload),
     );
-
-    setAssignmentDetail(nextSectionData.assignmentDetail);
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setLoadState(nextSectionData.assignmentDetail ? "success" : "empty");
   }
 
   /**
-   * 과제 제출을 취소한 뒤 상세 상태를 새로 불러온다.
+   * 과제 제출을 취소한 뒤 제출 정보를 갱신한다.
+   * 취소 실패만 호출자에게 전달하고, 취소 이후의 재조회 실패는 제출 영역에 따로 안내한다.
    */
   async function handleAssignmentCancel() {
     await commonSpaceAssignmentDataSource.deleteSubmission(assignmentId);
     clearCachedAssignmentSubmissionFiles(assignmentId);
 
-    const nextSectionData = await getAssignmentDetailSectionData(
-      partId,
-      assignmentId,
+    unconfirmed.complete(
+      "cancelled",
+      toCancelledAssignmentItem(currentAssignment),
     );
-
-    setAssignmentDetail(nextSectionData.assignmentDetail);
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setLoadState(nextSectionData.assignmentDetail ? "success" : "empty");
   }
 
   return (
@@ -379,10 +446,32 @@ export default function AssignmentDetailSection({
             </div>
           ) : null}
 
+          {unconfirmed.failedActions.length > 0 ? (
+            <div
+              role="alert"
+              className="flex flex-col items-start gap-3 rounded-[12px] bg-gray-6 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+            >
+              <p className="text-[14px] font-medium text-white-1 sm:text-[16px]">
+                {unconfirmed.failedActions.includes("submitted")
+                  ? ASSIGNMENT_DETAIL_REFRESH_ERROR_MESSAGE
+                  : ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE}
+              </p>
+              <button
+                type="button"
+                onClick={unconfirmed.retry}
+                disabled={unconfirmed.isRetrying}
+                className="shrink-0 cursor-pointer rounded-[8px] bg-main-1 px-5 py-3 text-[14px] font-semibold text-white-1 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                다시 시도
+              </button>
+            </div>
+          ) : null}
+
           <AssignmentCard
-            assignment={currentAssignmentDetail.assignment}
+            assignment={currentAssignment}
             onSubmit={handleAssignmentSubmit}
             onCancelSubmission={handleAssignmentCancel}
+            onRetrySubmissionStatus={unconfirmed.refresh}
           />
         </div>
 

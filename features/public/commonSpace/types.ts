@@ -76,12 +76,14 @@ export type SectionContent = {
 
 /**
  * 과제 제출 진행 상태를 표현한다.
+ * `unknown`은 내 제출 조회에 실패해 제출 여부를 알 수 없는 상태이며, 미제출로 취급하면 안 된다.
  */
 export type AssignmentSubmissionState =
   | "notSubmitted"
   | "submitted"
   | "rejected"
-  | "closed";
+  | "closed"
+  | "unknown";
 
 /**
  * 과제 평가의 공개 여부와 진행 상태를 표현한다.

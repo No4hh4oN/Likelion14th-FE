@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AssignmentCard from "../components/AssignmentCard";
+import AssignmentRefreshNotice from "../components/AssignmentRefreshNotice";
 import NoticeCard from "../components/NoticeCard";
 import {
   buildCommonSpaceAssignmentDetailHref,
@@ -13,6 +14,10 @@ import {
   COMMON_SPACE_ASSIGNMENT_STATUS_MESSAGE,
   DEFAULT_COMMON_SPACE_ASSIGNMENT_PAGE_SIZE,
 } from "../assignments/constants";
+import {
+  toCancelledAssignmentItem,
+  toSubmittedAssignmentItem,
+} from "../assignments/adapter";
 import { commonSpaceAssignmentApiDataSource } from "../assignments/source";
 import {
   cacheAssignmentSubmissionFiles,
@@ -23,6 +28,10 @@ import type {
   CommonSpaceAssignmentLoadState,
   CommonSpaceAssignmentSubmissionRequest,
 } from "../assignments/types";
+import {
+  useUnconfirmedAssignments,
+  type AssignmentRefreshResult,
+} from "../assignments/useUnconfirmedAssignments";
 import { getCommonSpacePinnedNoticeItems } from "../notices/source";
 import type { CommonSpaceNoticeListItem } from "../notices/types";
 import type { CommonSpacePartId } from "../types";
@@ -65,8 +74,16 @@ async function getAssignmentSectionData(partId: CommonSpacePartId) {
 
 /**
  * 과제 안내 및 제출 섹션을 렌더링한다.
+ * 파트가 바뀌면 새로 마운트해 이전 파트에서 늦게 끝난 제출·취소·조회가 섞이지 않게 한다.
  */
 export default function AssignmentSection({ partId }: AssignmentSectionProps) {
+  return <AssignmentSectionContent key={partId} partId={partId} />;
+}
+
+/**
+ * 한 파트의 과제 목록과 제출 영역을 렌더링한다.
+ */
+function AssignmentSectionContent({ partId }: AssignmentSectionProps) {
   const router = useRouter();
 
   /**
@@ -75,6 +92,11 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   const [assignmentItems, setAssignmentItems] = useState<
     CommonSpaceAssignmentListItem[]
   >([]);
+
+  /**
+   * 마지막 목록 조회의 순번이다. 파트 전환이나 더 늦은 조회보다 먼저 시작한 응답을 버리는 데 사용한다.
+   */
+  const requestSequenceRef = useRef(0);
 
   /**
    * 섹션 상단에 고정 노출할 pinned 공지 목록이다.
@@ -105,7 +127,7 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
-    let isMounted = true;
+    const requestSequence = ++requestSequenceRef.current;
 
     async function loadAssignmentItems() {
       setLoadState("loading");
@@ -116,7 +138,7 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
       try {
         const nextSectionData = await getAssignmentSectionData(partId);
 
-        if (!isMounted) {
+        if (requestSequence !== requestSequenceRef.current) {
           return;
         }
 
@@ -129,7 +151,7 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
             : "empty",
         );
       } catch {
-        if (!isMounted) {
+        if (requestSequence !== requestSequenceRef.current) {
           return;
         }
 
@@ -142,9 +164,45 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
     loadAssignmentItems();
 
     return () => {
-      isMounted = false;
+      requestSequenceRef.current += 1;
     };
   }, [partId]);
+
+  /**
+   * 표시 중인 목록을 유지한 채 최신 상태로 다시 조회한다. 실패하면 기존 목록을 그대로 둔다.
+   *
+   * @returns 새로 조회한 과제. 실패하면 null, 더 늦은 조회가 있으면 undefined
+   */
+  async function reloadAssignmentItems(): Promise<AssignmentRefreshResult> {
+    const requestSequence = ++requestSequenceRef.current;
+    const nextSectionData = await getAssignmentSectionData(partId).catch(
+      () => null,
+    );
+
+    if (requestSequence !== requestSequenceRef.current) {
+      return undefined;
+    }
+
+    if (!nextSectionData) {
+      return null;
+    }
+
+    setAssignmentItems(nextSectionData.assignmentItems);
+    setPinnedNoticeItems(nextSectionData.pinnedNoticeItems);
+    setLoadState(
+      nextSectionData.assignmentItems.length > 0 ||
+        nextSectionData.pinnedNoticeItems.length > 0
+        ? "success"
+        : "empty",
+    );
+
+    return nextSectionData.assignmentItems;
+  }
+
+  /**
+   * 제출·취소는 끝났지만 최신 상태를 확인하지 못한 과제들이다.
+   */
+  const unconfirmed = useUnconfirmedAssignments(reloadAssignmentItems);
 
   /**
    * 검색어를 정규화한 값이다.
@@ -154,11 +212,13 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   /**
    * 현재 검색 조건을 반영한 과제 목록이다.
    */
-  const filteredAssignmentItems = assignmentItems.filter((item) =>
-    normalizedSearchKeyword
-      ? item.title.toLowerCase().includes(normalizedSearchKeyword)
-      : true,
-  );
+  const filteredAssignmentItems = assignmentItems
+    .map(unconfirmed.resolveItem)
+    .filter((item) =>
+      normalizedSearchKeyword
+        ? item.title.toLowerCase().includes(normalizedSearchKeyword)
+        : true,
+    );
 
   /**
    * 검색 결과 기준 전체 페이지 수다.
@@ -208,13 +268,18 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   }
 
   /**
-   * 과제 제출 또는 수정 제출 이후 목록 상태를 갱신한다.
+   * 과제를 제출하거나 수정 제출한 뒤 목록을 갱신한다.
+   * 제출 실패만 호출자에게 전달하고, 제출 이후의 재조회 실패는 목록 위에 따로 안내한다.
+   *
+   * @param assignment 제출할 과제
+   * @param payload 제출 본문과 파일
    */
   async function handleAssignmentSubmit(
-    assignmentId: number,
-    submissionState: CommonSpaceAssignmentListItem["submissionState"],
+    assignment: CommonSpaceAssignmentListItem,
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
+    const { id: assignmentId, submissionState } = assignment;
+
     if (
       submissionState === "submitted" ||
       submissionState === "rejected"
@@ -235,35 +300,25 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
       payload.files.map((file) => ({ name: file.name })),
     );
 
-    const nextSectionData = await getAssignmentSectionData(partId);
-
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setPinnedNoticeItems(nextSectionData.pinnedNoticeItems);
-    setLoadState(
-      nextSectionData.assignmentItems.length > 0 ||
-        nextSectionData.pinnedNoticeItems.length > 0
-        ? "success"
-        : "empty",
-      );
+    unconfirmed.complete(
+      "submitted",
+      toSubmittedAssignmentItem(assignment, payload),
+    );
   }
 
   /**
-   * 과제 제출 취소 이후 목록 상태를 갱신한다.
+   * 과제 제출을 취소한 뒤 목록을 갱신한다.
+   * 취소 실패만 호출자에게 전달하고, 취소 이후의 재조회 실패는 목록 위에 따로 안내한다.
+   *
+   * @param assignment 제출을 취소할 과제
    */
-  async function handleAssignmentCancel(assignmentId: number) {
-    await commonSpaceAssignmentDataSource.deleteSubmission(assignmentId);
-    clearCachedAssignmentSubmissionFiles(assignmentId);
+  async function handleAssignmentCancel(
+    assignment: CommonSpaceAssignmentListItem,
+  ) {
+    await commonSpaceAssignmentDataSource.deleteSubmission(assignment.id);
+    clearCachedAssignmentSubmissionFiles(assignment.id);
 
-    const nextSectionData = await getAssignmentSectionData(partId);
-
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setPinnedNoticeItems(nextSectionData.pinnedNoticeItems);
-    setLoadState(
-      nextSectionData.assignmentItems.length > 0 ||
-        nextSectionData.pinnedNoticeItems.length > 0
-        ? "success"
-        : "empty",
-    );
+    unconfirmed.complete("cancelled", toCancelledAssignmentItem(assignment));
   }
 
   /**
@@ -311,16 +366,21 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
           </div>
         ) : (
           <>
+            <AssignmentRefreshNotice
+              actions={unconfirmed.failedActions}
+              isRetrying={unconfirmed.isRetrying}
+              onRetry={unconfirmed.retry}
+            />
+
             <ul className="mt-10 flex flex-col gap-6">
               {paginatedAssignmentItems.map((item) => (
                 <AssignmentCard
                   key={item.id}
                   assignment={item}
                   onClick={() => handleAssignmentClick(item.id)}
-                  onSubmit={(payload) =>
-                    handleAssignmentSubmit(item.id, item.submissionState, payload)
-                  }
-                  onCancelSubmission={() => handleAssignmentCancel(item.id)}
+                  onSubmit={(payload) => handleAssignmentSubmit(item, payload)}
+                  onCancelSubmission={() => handleAssignmentCancel(item)}
+                  onRetrySubmissionStatus={unconfirmed.refresh}
                 />
               ))}
             </ul>

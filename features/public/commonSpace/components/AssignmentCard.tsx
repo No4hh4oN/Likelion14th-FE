@@ -1,19 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import type { AssignmentItem } from "../types";
+import type { AssignmentItem, AssignmentSubmittedFile } from "../types";
+import {
+  ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL,
+  ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE,
+} from "../assignments/adapter";
 import type { CommonSpaceAssignmentSubmissionRequest } from "../assignments/types";
 import AssignmentReviewBadge from "./AssignmentReviewBadge";
 import AssignmentSubmitDialog from "./AssignmentSubmitDialog";
 
+/**
+ * AssignmentCard 컴포넌트가 받을 props다.
+ */
 type AssignmentCardProps = {
+  /** 카드에 표시할 과제 */
   assignment: AssignmentItem;
+  /** 카드를 눌러 상세로 이동할 때 실행할 핸들러 */
   onClick?: () => void;
+  /** 과제를 제출하거나 수정 제출할 때 실행할 핸들러 */
   onSubmit?: (
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) => Promise<void> | void;
+  /** 제출을 취소할 때 실행할 핸들러 */
   onCancelSubmission?: () => Promise<void> | void;
+  /** 제출 상태를 다시 조회하는 핸들러. 없으면 조회 실패 안내만 표시하고 다시 시도 버튼은 숨긴다. */
+  onRetrySubmissionStatus?: () => Promise<void>;
 };
 
 type FileIconProps = {
@@ -47,29 +60,55 @@ function FileIcon({ className }: FileIconProps) {
   );
 }
 
+/**
+ * 제출 상태를 카드 상단의 라벨로 변환한다. 조회에 실패한 상태는 미제출과 구분한다.
+ *
+ * @param submissionState 과제 제출 상태
+ * @returns 카드에 표시할 상태 라벨
+ */
 function getAssignmentStatusLabel(
   submissionState: AssignmentItem["submissionState"],
 ) {
+  if (submissionState === "unknown") {
+    return ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL;
+  }
+
   return submissionState === "submitted" || submissionState === "rejected"
     ? "제출함"
     : "미제출";
 }
 
+/**
+ * 과제 한 건의 제출 상태와 평가를 표시하고 제출·수정·취소를 받는 카드를 렌더링한다.
+ * 제출 상태를 확인하지 못한 과제는 중복 제출을 막기 위해 제출 버튼 없이 재조회만 제공한다.
+ */
 export default function AssignmentCard({
   assignment,
   onClick,
   onSubmit,
   onCancelSubmission,
+  onRetrySubmissionStatus,
 }: AssignmentCardProps) {
   const [isReviewOpen, setIsReviewOpen] = useState(
     assignment.defaultReviewOpen ?? false,
   );
-  const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
+  /** 열려 있는 제출 팝업의 세대 번호다. 팝업을 열 때마다 새 번호를 쓰며, 닫혀 있으면 null이다. */
+  const [dialogGeneration, setDialogGeneration] = useState<number | null>(null);
+  /** 마지막으로 연 제출 팝업의 세대 번호다. */
+  const lastDialogGenerationRef = useRef(0);
+  /** 제출과 닫기를 허용할 팝업의 세대 번호다. 닫힌 팝업에서 늦게 실행된 콜백을 걸러낸다. */
+  const activeDialogGenerationRef = useRef<number | null>(null);
+  /** 화면을 떠난 뒤 실패한 취소를 다른 화면에서 안내하지 않도록 확인하는 값이다. */
+  const isMountedRef = useRef(false);
   const [isCancellingSubmission, setIsCancellingSubmission] = useState(false);
+  /** 제출 상태를 다시 조회하는 중인지 여부다. */
+  const [isRetryingStatus, setIsRetryingStatus] = useState(false);
 
   const hasSubmission =
     assignment.submissionState === "submitted" ||
     assignment.submissionState === "rejected";
+  /** 내 제출 조회에 실패해 제출 여부를 알 수 없는지 여부다. */
+  const isUnknownSubmission = assignment.submissionState === "unknown";
   const isClosedAssignment = assignment.submissionState === "closed";
   const isUnsubmittedCard =
     assignment.submissionState === "notSubmitted" || isClosedAssignment;
@@ -83,12 +122,39 @@ export default function AssignmentCard({
   const submissionStatusLabel = getAssignmentStatusLabel(
     assignment.submissionState,
   );
-  const submissionFiles = assignment.submissionFiles ?? [];
+  /** 제출 파일 목록의 내용이다. 재조회로 객체만 바뀌었는지 비교하는 데 사용한다. */
+  const submissionFilesKey = JSON.stringify(assignment.submissionFiles ?? []);
+  /**
+   * 카드와 제출 팝업에 표시할 제출 파일이다.
+   * 재조회해도 내용이 같으면 참조를 유지해, 열어 둔 제출 팝업의 작성 내용이 초기화되지 않게 한다.
+   */
+  const submissionFiles = useMemo(
+    () => JSON.parse(submissionFilesKey) as AssignmentSubmittedFile[],
+    [submissionFilesKey],
+  );
   const unsubmittedBodyMessage =
     assignment.bodyMessage ?? "아직 과제를 제출하지 않았습니다.";
   const canModifySubmission = Boolean(assignment.canResubmit);
   const canCancelSubmission = Boolean(assignment.canCancelSubmission);
   const submitDialogButtonLabel = hasSubmission ? "수정 제출" : "제출";
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // 팝업이 화면에서 바뀌는 즉시 이전 세대의 콜백을 무효화하도록 화면을 그리기 전에 반영한다.
+  useLayoutEffect(() => {
+    activeDialogGenerationRef.current = dialogGeneration;
+  }, [dialogGeneration]);
+
+  // 제출 여부를 알 수 없게 되면 팝업을 닫는다. 상태가 복원돼도 저절로 다시 열리지 않게 열림 상태 자체를 바꾼다.
+  if (isUnknownSubmission && dialogGeneration !== null) {
+    setDialogGeneration(null);
+  }
 
   /**
    * 카드 자체에 초점이 있을 때만 Enter·Space 입력을 상세 이동으로 처리한다.
@@ -108,21 +174,75 @@ export default function AssignmentCard({
     }
   }
 
+  /**
+   * 새 세대의 제출 팝업을 연다. 카드의 상세 이동이 함께 실행되지 않게 막는다.
+   *
+   * @param event 제출 또는 수정 버튼 클릭 이벤트
+   */
   function handleOpenSubmitDialog(event: React.MouseEvent<HTMLButtonElement>) {
     event.stopPropagation();
-    setIsSubmitDialogOpen(true);
+    lastDialogGenerationRef.current += 1;
+    setDialogGeneration(lastDialogGenerationRef.current);
   }
 
-  function handleCloseSubmitDialog() {
-    setIsSubmitDialogOpen(false);
+  /**
+   * 제출 팝업을 닫는다. 이미 닫힌 팝업의 늦은 요청이면 새로 연 팝업을 닫지 않도록 무시한다.
+   *
+   * @param generation 닫기를 요청한 팝업의 세대 번호
+   */
+  function handleCloseSubmitDialog(generation: number) {
+    if (activeDialogGenerationRef.current !== generation) {
+      return;
+    }
+
+    activeDialogGenerationRef.current = null;
+    setDialogGeneration(null);
   }
 
+  /**
+   * 팝업에서 작성한 내용을 제출한다.
+   * 기존 파일을 준비하는 사이 팝업이 닫혔으면, 이후 제출 상태가 복원됐더라도 보내지 않는다.
+   *
+   * @param generation 제출을 요청한 팝업의 세대 번호
+   * @param payload 제출 본문과 파일
+   */
   function handleSubmit(
+    generation: number,
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
+    if (activeDialogGenerationRef.current !== generation) {
+      return;
+    }
+
     return onSubmit?.(payload);
   }
 
+  /**
+   * 제출 상태를 다시 조회한다. 카드의 상세 이동이 함께 실행되지 않게 막는다.
+   *
+   * @param event 다시 시도 버튼 클릭 이벤트
+   */
+  async function handleRetryStatus(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+
+    if (!onRetrySubmissionStatus || isRetryingStatus) {
+      return;
+    }
+
+    setIsRetryingStatus(true);
+
+    try {
+      await onRetrySubmissionStatus();
+    } finally {
+      setIsRetryingStatus(false);
+    }
+  }
+
+  /**
+   * 확인을 받은 뒤 제출을 취소한다. 실패하면 안내하되, 이미 다른 화면으로 이동했으면 표시하지 않는다.
+   *
+   * @param event 제출 취소 버튼 클릭 이벤트
+   */
   async function handleCancelSubmission(
     event: React.MouseEvent<HTMLButtonElement>,
   ) {
@@ -144,7 +264,9 @@ export default function AssignmentCard({
       setIsCancellingSubmission(true);
       await onCancelSubmission();
     } catch {
-      window.alert("과제 제출 취소에 실패했습니다. 다시 시도해 주세요.");
+      if (isMountedRef.current) {
+        window.alert("과제 제출 취소에 실패했습니다. 다시 시도해 주세요.");
+      }
     } finally {
       setIsCancellingSubmission(false);
     }
@@ -182,14 +304,29 @@ export default function AssignmentCard({
             {assignment.deadline}
           </span>
           <span
-            className={`rounded-full border-2 px-3 py-1.5 text-[14px] font-normal text-white-1 sm:px-3.5 sm:py-2 sm:text-[16px] lg:text-[20px] ${isUnsubmittedCard ? "bg-red-1 border-[#BA191C]" : "bg-main-1 border-main-2"}`}
+            className={`rounded-full border-2 px-3 py-1.5 text-[14px] font-normal text-white-1 sm:px-3.5 sm:py-2 sm:text-[16px] lg:text-[20px] ${isUnsubmittedCard ? "bg-red-1 border-[#BA191C]" : isUnknownSubmission ? "bg-gray-5 border-gray-6" : "bg-main-1 border-main-2"}`}
           >
             {isClosedAssignment ? "미제출" : submissionStatusLabel}
           </span>
         </div>
       </div>
 
-      {!hasSubmission ? (
+      {isUnknownSubmission ? (
+        <div className="bg-white-1 px-4 py-8 text-center text-[18px] font-medium text-gray-5 sm:px-6 sm:py-10 sm:text-[20px] lg:py-12 lg:text-[24px]">
+          <p role="alert">{ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE}</p>
+
+          {onRetrySubmissionStatus ? (
+            <button
+              type="button"
+              onClick={handleRetryStatus}
+              disabled={isRetryingStatus}
+              className="mt-6 cursor-pointer rounded-[12px] bg-main-1 px-6 py-3 text-[16px] font-bold text-white-1 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              다시 시도
+            </button>
+          ) : null}
+        </div>
+      ) : !hasSubmission ? (
         <div className="bg-white-1 px-4 py-8 text-center text-[18px] font-medium text-gray-5 sm:px-6 sm:py-10 sm:text-[20px] lg:py-12 lg:text-[24px]">
           {isClosedAssignment
             ? "아직 과제를 제출하지 않았습니다."
@@ -355,10 +492,7 @@ export default function AssignmentCard({
                   {canModifySubmission ? (
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setIsSubmitDialogOpen(true);
-                      }}
+                      onClick={handleOpenSubmitDialog}
                       className="rounded-[14px] bg-main-1 px-6 py-3.5 text-[16px] font-bold text-white-1 sm:px-8 sm:py-4 sm:text-[18px] lg:px-10.75 lg:py-6.75 lg:text-[20px] cursor-pointer"
                     >
                       과제 수정하기
@@ -389,14 +523,17 @@ export default function AssignmentCard({
         </div>
       ) : null}
 
-      <AssignmentSubmitDialog
-        isOpen={isSubmitDialogOpen}
-        onClose={handleCloseSubmitDialog}
-        onSubmit={handleSubmit}
-        initialContent={assignment.submissionContent}
-        initialFiles={submissionFiles}
-        submitButtonLabel={submitDialogButtonLabel}
-      />
+      {dialogGeneration !== null ? (
+        <AssignmentSubmitDialog
+          key={dialogGeneration}
+          isOpen
+          onClose={() => handleCloseSubmitDialog(dialogGeneration)}
+          onSubmit={(payload) => handleSubmit(dialogGeneration, payload)}
+          initialContent={assignment.submissionContent}
+          initialFiles={submissionFiles}
+          submitButtonLabel={submitDialogButtonLabel}
+        />
+      ) : null}
     </li>
   );
 }

@@ -18,7 +18,13 @@ import type {
   CommonSpaceAssignmentListItem,
   CommonSpaceAssignmentSubmissionRequest,
 } from "../assignments/types";
+import {
+  toCancelledAssignmentItem,
+  toSubmittedAssignmentItem,
+} from "../assignments/adapter";
+import { useUnconfirmedAssignments } from "../assignments/useUnconfirmedAssignments";
 import AssignmentCard from "../components/AssignmentCard";
+import AssignmentRefreshNotice from "../components/AssignmentRefreshNotice";
 import NoticeCard from "../components/NoticeCard";
 import {
   buildCommonSpaceAssignmentDetailHref,
@@ -69,8 +75,11 @@ type HomeAreaState<TItem> =
 type HomeArea<TItem> = {
   /** 현재 화면에 반영할 조회 상태 */
   state: HomeAreaState<TItem>;
-  /** 표시 중인 목록을 유지한 채 최신 결과로 교체한다. 실패해도 거부되지 않고 오류 상태가 된다. */
-  refresh: () => Promise<void>;
+  /**
+   * 표시 중인 목록을 유지한 채 최신 결과로 교체한다. 실패해도 거부되지 않는다.
+   * 새 목록을 반환하며, 조회에 실패하면 null, 더 늦은 조회가 있어 결과를 버렸으면 undefined를 반환한다.
+   */
+  refresh: () => Promise<TItem[] | null | undefined>;
   /** 로딩 상태로 되돌린 뒤 이 영역만 다시 조회한다. */
   retry: () => void;
 };
@@ -216,7 +225,10 @@ function useHomeArea<TItem>(
   /** 마지막으로 시작한 요청의 순번이다. 순번이 다른 응답은 오래된 응답으로 본다. */
   const requestSequenceRef = useRef(0);
 
-  /** 새 요청을 시작하고, 완료 시점에도 최신 요청일 때만 결과를 반영한다. */
+  /**
+   * 새 요청을 시작하고, 완료 시점에도 최신 요청일 때만 결과를 반영한다.
+   * 이미 표시 중인 목록이 있으면 재조회에 실패해도 오류 안내로 바꾸지 않고 목록을 유지한다.
+   */
   const refresh = useCallback(async () => {
     requestSequenceRef.current += 1;
     const requestSequence = requestSequenceRef.current;
@@ -230,9 +242,21 @@ function useHomeArea<TItem>(
       nextState = { status: "error" };
     }
 
-    if (requestSequence === requestSequenceRef.current) {
-      setState(nextState);
+    if (requestSequence !== requestSequenceRef.current) {
+      return undefined;
     }
+
+    setState((previousState) =>
+      nextState.status === "error" && previousState.status === "ready"
+        ? previousState
+        : nextState,
+    );
+
+    if (nextState.status === "error") {
+      return null;
+    }
+
+    return nextState.status === "ready" ? nextState.items : [];
   }, [loadItems, partId]);
 
   /** 오류 안내를 로딩 상태로 바꾸고 이 영역만 다시 조회한다. */
@@ -300,6 +324,11 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
 
   /** 과제 프리뷰 영역이다. */
   const assignmentArea = useHomeArea(partId, loadHomeAssignmentItems);
+
+  /** 제출·취소는 끝났지만 최신 상태를 확인하지 못한 과제들이다. */
+  const unconfirmedAssignments = useUnconfirmedAssignments(
+    assignmentArea.refresh,
+  );
 
   /** 상단에 표시할 pinned 공지 목록이다. */
   const pinnedNoticeItems =
@@ -387,13 +416,17 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
 
   /**
    * 홈 과제 프리뷰 카드에서 제출/재제출 후 과제 영역만 다시 불러온다.
-   * 재조회 실패는 과제 영역의 오류 상태로 표시하므로 제출 실패로 전달되지 않는다.
+   * 제출 실패만 카드에 전달하고, 제출 이후의 재조회 실패는 과제 목록 위에 따로 안내한다.
+   *
+   * @param assignment 제출할 과제
+   * @param payload 제출 본문과 파일
    */
   async function handleAssignmentSubmit(
-    assignmentId: number,
-    submissionState: CommonSpaceAssignmentListItem["submissionState"],
+    assignment: CommonSpaceAssignmentListItem,
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
+    const { id: assignmentId, submissionState } = assignment;
+
     if (
       submissionState === "submitted" ||
       submissionState === "rejected"
@@ -414,17 +447,28 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
       payload.files.map((file) => ({ name: file.name })),
     );
 
-    await assignmentArea.refresh();
+    unconfirmedAssignments.complete(
+      "submitted",
+      toSubmittedAssignmentItem(assignment, payload),
+    );
   }
 
   /**
    * 홈 과제 프리뷰 카드에서 제출 취소 후 과제 영역만 다시 불러온다.
+   * 취소 실패만 카드에 전달하고, 취소 이후의 재조회 실패는 과제 목록 위에 따로 안내한다.
+   *
+   * @param assignment 제출을 취소할 과제
    */
-  async function handleAssignmentCancel(assignmentId: number) {
-    await commonSpaceAssignmentDataSource.deleteSubmission(assignmentId);
-    clearCachedAssignmentSubmissionFiles(assignmentId);
+  async function handleAssignmentCancel(
+    assignment: CommonSpaceAssignmentListItem,
+  ) {
+    await commonSpaceAssignmentDataSource.deleteSubmission(assignment.id);
+    clearCachedAssignmentSubmissionFiles(assignment.id);
 
-    await assignmentArea.refresh();
+    unconfirmedAssignments.complete(
+      "cancelled",
+      toCancelledAssignmentItem(assignment),
+    );
   }
 
   /**
@@ -624,19 +668,29 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
               message={COMMON_SPACE_ASSIGNMENT_EMPTY_TITLE_BY_PART[partId]}
             />
           ) : (
-            <ul className="flex flex-col gap-6">
-              {assignmentArea.state.items.map((item) => (
-                <AssignmentCard
-                  key={item.id}
-                  assignment={item}
-                  onClick={() => handleAssignmentClick(item.id)}
-                  onSubmit={(payload) =>
-                    handleAssignmentSubmit(item.id, item.submissionState, payload)
-                  }
-                  onCancelSubmission={() => handleAssignmentCancel(item.id)}
-                />
-              ))}
-            </ul>
+            <div className="space-y-6">
+              <AssignmentRefreshNotice
+                actions={unconfirmedAssignments.failedActions}
+                isRetrying={unconfirmedAssignments.isRetrying}
+                onRetry={unconfirmedAssignments.retry}
+              />
+              <ul className="flex flex-col gap-6">
+                {assignmentArea.state.items
+                  .map(unconfirmedAssignments.resolveItem)
+                  .map((item) => (
+                    <AssignmentCard
+                      key={item.id}
+                      assignment={item}
+                      onClick={() => handleAssignmentClick(item.id)}
+                      onSubmit={(payload) =>
+                        handleAssignmentSubmit(item, payload)
+                      }
+                      onCancelSubmission={() => handleAssignmentCancel(item)}
+                      onRetrySubmissionStatus={unconfirmedAssignments.refresh}
+                    />
+                  ))}
+              </ul>
+            </div>
           )}
         </div>
       </section>

@@ -21,9 +21,14 @@ import {
 } from "../api";
 import type { MyPageUser, UpdateMyProfileRequest } from "../types";
 
+/** 정보 수정 영역이 받는 값입니다. */
 type EditSectionProps = {
+  /** 화면에 표시할 현재 사용자 */
   user: MyPageUser;
+  /** 마이페이지로 돌아갈 때 실행할 함수 */
   onBack: () => void;
+  /** 새 프로필 사진이 서버에 저장된 즉시 실행할 함수. 이후 기본 정보 저장이 실패해도 이미 실행됩니다. */
+  onProfileImageChange: (profileImageUrl: string) => void;
 };
 
 type EditFormState = {
@@ -40,6 +45,29 @@ type BaselineProfile = {
 };
 
 const PASSWORD_RULE = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{8,20}$/;
+
+/** 프로필 사진을 올리지 못했을 때의 안내입니다. */
+const PHOTO_UPLOAD_ERROR_MESSAGE =
+  "프로필 사진 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+
+/** 프로필 사진은 저장됐지만 기본 정보는 저장하지 못했을 때의 안내입니다. */
+const PARTIAL_SAVE_ERROR_MESSAGE =
+  "프로필 사진은 변경되었으나 기본 정보 저장에 실패했습니다. 변경 내용을 확인한 뒤 다시 저장해 주세요.";
+
+/**
+ * 새 사진이 이전과 같은 주소에 저장됐을 때만 버전 값을 붙여 브라우저 캐시의 이전 사진이 표시되지 않게 합니다.
+ *
+ * @param url 업로드 응답의 사진 주소
+ * @param previousUrl 화면에 표시하던 사진 주소
+ * @returns 새 사진을 표시할 주소
+ */
+function toFreshImageUrl(url: string, previousUrl?: string | null) {
+  const versionedUrl = `${url}${url.includes("?") ? "&" : "?"}v=`;
+
+  return previousUrl === url || previousUrl?.startsWith(versionedUrl)
+    ? `${versionedUrl}${Date.now()}`
+    : url;
+}
 
 function getApiErrorMessage(error: unknown, fallback: string) {
   if (isAxiosError(error)) {
@@ -65,8 +93,13 @@ function getApiErrorMessage(error: unknown, fallback: string) {
  *
  * @param user 화면에 표시할 현재 사용자
  * @param onBack 마이페이지로 돌아갈 때 실행할 함수
+ * @param onProfileImageChange 저장된 새 프로필 사진 주소를 상위 화면에 알리는 함수
  */
-export default function EditSection({ user, onBack }: EditSectionProps) {
+export default function EditSection({
+  user,
+  onBack,
+  onProfileImageChange,
+}: EditSectionProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [ssoLoginId, setSsoLoginId] = useState("");
@@ -329,6 +362,12 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
     }
   };
 
+  /**
+   * 프로필 사진을 먼저 올린 뒤 이메일·전화번호·비밀번호를 저장합니다.
+   * 사진만 저장되면 부분 성공으로 안내하고, 다시 저장할 때는 이미 올린 사진을 보내지 않습니다.
+   *
+   * @param event 저장 폼 제출 이벤트
+   */
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -378,13 +417,23 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
 
     setIsSaving(true);
 
-    try {
-      if (photoChanged && selectedPhotoFile) {
-        const imageResponse = await updateMyProfileImage(selectedPhotoFile);
-        setPhotoPreview(imageResponse.profileImage.url);
+    if (selectedPhotoFile) {
+      try {
+        const { profileImage } = await updateMyProfileImage(selectedPhotoFile);
+        const photoUrl = toFreshImageUrl(profileImage.url, user.profileImageUrl);
+        setPhotoPreview(photoUrl);
         setSelectedPhotoFile(null);
+        onProfileImageChange(photoUrl);
+      } catch (error) {
+        setErrorMessage(
+          getUploadErrorMessage(error, PHOTO_UPLOAD_ERROR_MESSAGE),
+        );
+        setIsSaving(false);
+        return;
       }
+    }
 
+    try {
       const payload: UpdateMyProfileRequest = {};
       if (emailChanged) {
         payload.email = email;
@@ -421,10 +470,9 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
       setMessage("내 정보가 수정되었습니다.");
     } catch (error) {
       setErrorMessage(
-        getUploadErrorMessage(
-          error,
-          getApiErrorMessage(error, "내 정보 수정에 실패했습니다."),
-        ),
+        photoChanged
+          ? PARTIAL_SAVE_ERROR_MESSAGE
+          : getApiErrorMessage(error, "내 정보 수정에 실패했습니다."),
       );
     } finally {
       setIsSaving(false);

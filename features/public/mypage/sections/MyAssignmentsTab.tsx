@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buildCommonSpaceAssignmentDetailHref } from "@/features/public/commonSpace/config";
+import {
+  ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL,
+  ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE,
+} from "@/features/public/commonSpace/assignments/adapter";
 import { commonSpaceAssignmentApiDataSource } from "@/features/public/commonSpace/assignments/source";
 import type { CommonSpaceAssignmentListItem } from "@/features/public/commonSpace/assignments/types";
 import type { CommonSpacePartId } from "@/features/public/commonSpace/types";
@@ -12,6 +16,9 @@ type MyAssignmentsTabProps = {
   user: MyPageUser;
 };
 
+/**
+ * 마이페이지 과제 표의 한 줄에 표시하는 데이터입니다.
+ */
 type MyAssignmentsTableRow = {
   /** 과제 식별자 */
   id: number;
@@ -28,7 +35,7 @@ type MyAssignmentsTableRow = {
   /** 제출여부 버튼 라벨 */
   actionLabel: string;
   /** 제출여부 버튼 스타일 식별자 */
-  actionVariant: "submit" | "done" | "missed" | "rejected";
+  actionVariant: "submit" | "done" | "missed" | "rejected" | "unknown";
 };
 
 /** 지난 과제 목록 페이지 크기입니다. */
@@ -118,7 +125,73 @@ function isOngoingAssignment(
 }
 
 /**
+ * 진행 중인 과제는 마감이 가까운 순으로 먼저, 지난 과제는 최근에 끝난 순으로 정렬합니다.
+ *
+ * @param items 정렬할 과제 목록
+ * @returns 정렬한 새 목록
+ */
+function sortAssignments(items: CommonSpaceAssignmentListItem[]) {
+  const now = new Date();
+
+  return [...items].sort((a, b) => {
+    const aIsOngoing = isOngoingAssignment(a, now);
+    const bIsOngoing = isOngoingAssignment(b, now);
+
+    if (aIsOngoing !== bIsOngoing) {
+      return aIsOngoing ? -1 : 1;
+    }
+
+    return aIsOngoing
+      ? Date.parse(a.deadlineAt) - Date.parse(b.deadlineAt)
+      : Date.parse(b.deadlineAt) - Date.parse(a.deadlineAt);
+  });
+}
+
+/**
+ * 공통 과제와 내 파트 과제를 함께 조회합니다. 한쪽이 실패해도 성공한 목록은 반환하며 예외를 던지지 않습니다.
+ *
+ * @param track 로그인한 사용자의 트랙
+ * @returns 조회한 과제와 성공·실패한 목록 요청 수
+ */
+async function fetchMyAssignments(track?: UserTrack | null) {
+  const partIds: CommonSpacePartId[] = ["all"];
+  const userPartId = mapMyPageTrackToCommonSpacePartId(track);
+
+  if (userPartId) {
+    partIds.push(userPartId);
+  }
+
+  const results = await Promise.allSettled(
+    partIds.map((partId) =>
+      commonSpaceAssignmentApiDataSource.getList({ partId }),
+    ),
+  );
+  const lists = results.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value.items] : [],
+  );
+
+  return {
+    items: lists.flat(),
+    successCount: lists.length,
+    failureCount: results.length - lists.length,
+  };
+}
+
+/**
+ * 같은 과제가 여러 목록에 있으면 나중 값 하나만 남기고 정렬합니다.
+ *
+ * @param items 합칠 과제 목록
+ * @returns 과제별로 하나씩 남긴 정렬된 목록
+ */
+function mergeAssignments(items: CommonSpaceAssignmentListItem[]) {
+  return sortAssignments([
+    ...new Map(items.map((item) => [item.id, item])).values(),
+  ]);
+}
+
+/**
  * 과제 카드 데이터를 마이페이지 표 한 줄 데이터로 변환합니다.
+ * 제출 상태를 확인하지 못한 과제는 마감 여부와 관계없이 미제출이나 제출하기로 표시하지 않습니다.
  */
 function toMyAssignmentsTableRow(
   assignment: CommonSpaceAssignmentListItem,
@@ -128,6 +201,19 @@ function toMyAssignmentsTableRow(
   const periodLabel = isEnded
     ? "종료"
     : formatAssignmentDday(assignment.deadlineAt, now);
+
+  if (assignment.submissionState === "unknown") {
+    return {
+      id: assignment.id,
+      title: assignment.title,
+      partId: assignment.partId,
+      partLabel: getAssignmentPartLabel(assignment.partId),
+      periodLabel,
+      isEnded,
+      actionLabel: ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL,
+      actionVariant: "unknown",
+    };
+  }
 
   if (!isEnded && assignment.submissionState === "submitted") {
     return {
@@ -216,6 +302,10 @@ function getAssignmentActionClassName(
     return "bg-main-1 text-white-1 hover:bg-[#178DFF]";
   }
 
+  if (variant === "unknown") {
+    return "border border-gray-4 bg-transparent text-gray-3";
+  }
+
   if (variant === "missed") {
     return "bg-red-1 text-white-1";
   }
@@ -275,93 +365,79 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
    */
   const [errorMessage, setErrorMessage] = useState("");
   /**
+   * 제출 상태를 다시 조회하는 중인지 여부입니다.
+   */
+  const [isRetryingStatus, setIsRetryingStatus] = useState(false);
+  /**
+   * 마지막 조회의 순번입니다. 트랙이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다.
+   */
+  const requestSequenceRef = useRef(0);
+  /**
    * 지난 과제 현재 페이지입니다.
    */
   const [pastAssignmentPage, setPastAssignmentPage] = useState(1);
 
   useEffect(() => {
-    let isMounted = true;
+    const requestSequence = ++requestSequenceRef.current;
 
     async function loadAssignments() {
       setIsLoading(true);
       setErrorMessage("");
 
-      const requests = [
-        commonSpaceAssignmentApiDataSource.getList({ partId: "all" }),
-      ];
-      const userPartId = mapMyPageTrackToCommonSpacePartId(user.track);
+      const { items, successCount } = await fetchMyAssignments(user.track);
 
-      if (userPartId && userPartId !== "all") {
-        requests.push(
-          commonSpaceAssignmentApiDataSource.getList({ partId: userPartId }),
-        );
+      if (requestSequence !== requestSequenceRef.current) {
+        return;
       }
 
-      try {
-        const results = await Promise.allSettled(requests);
+      setAssignmentItems(mergeAssignments(items));
+      setPastAssignmentPage(1);
 
-        if (!isMounted) {
-          return;
-        }
-
-        const mergedMap = new Map<number, CommonSpaceAssignmentListItem>();
-        let successCount = 0;
-
-        results.forEach((result) => {
-          if (result.status !== "fulfilled") {
-            return;
-          }
-
-          successCount += 1;
-          result.value.items.forEach((assignmentItem) => {
-            mergedMap.set(assignmentItem.id, assignmentItem);
-          });
-        });
-
-        const now = new Date();
-        const nextItems = Array.from(mergedMap.values()).sort((a, b) => {
-          const aIsOngoing = isOngoingAssignment(a, now);
-          const bIsOngoing = isOngoingAssignment(b, now);
-
-          if (aIsOngoing !== bIsOngoing) {
-            return aIsOngoing ? -1 : 1;
-          }
-
-          return aIsOngoing
-            ? Date.parse(a.deadlineAt) - Date.parse(b.deadlineAt)
-            : Date.parse(b.deadlineAt) - Date.parse(a.deadlineAt);
-        });
-
-        setAssignmentItems(nextItems);
-        setPastAssignmentPage(1);
-
-        if (successCount === 0) {
-          setErrorMessage(
-            "과제 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.",
-          );
-        }
-      } catch {
-        if (!isMounted) {
-          return;
-        }
-
-        setAssignmentItems([]);
+      if (successCount === 0) {
         setErrorMessage(
           "과제 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.",
         );
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
       }
+
+      setIsLoading(false);
     }
 
     void loadAssignments();
 
     return () => {
-      isMounted = false;
+      requestSequenceRef.current += 1;
     };
   }, [user.track]);
+
+  /**
+   * 표를 유지한 채 과제와 제출 상태를 다시 조회합니다.
+   * 목록 조회가 실패한 파트의 과제는 표에서 사라지지 않도록 이전 값을 유지합니다.
+   */
+  async function handleRetrySubmissionStatus() {
+    const requestSequence = ++requestSequenceRef.current;
+    setIsRetryingStatus(true);
+
+    const { items, failureCount } = await fetchMyAssignments(user.track);
+
+    setIsRetryingStatus(false);
+
+    if (requestSequence !== requestSequenceRef.current) {
+      return;
+    }
+
+    setAssignmentItems((previousItems) =>
+      mergeAssignments(
+        failureCount > 0 ? [...previousItems, ...items] : items,
+      ),
+    );
+  }
+
+  /**
+   * 제출 상태를 확인하지 못한 과제가 있는지 여부입니다.
+   */
+  const hasUnknownSubmission = assignmentItems.some(
+    (item) => item.submissionState === "unknown",
+  );
 
   /**
    * 진행 중인 과제 목록입니다.
@@ -523,6 +599,25 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
 
       {!isLoading && !errorMessage ? (
         <>
+          {hasUnknownSubmission ? (
+            <div
+              role="alert"
+              className="flex flex-col items-start gap-3 rounded-[10px] border border-white/10 bg-[#363944] px-5 py-4 lg:flex-row lg:items-center lg:justify-between"
+            >
+              <p className="text-[14px] text-white-1 lg:text-[16px]">
+                {ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE}
+              </p>
+              <button
+                type="button"
+                onClick={handleRetrySubmissionStatus}
+                disabled={isRetryingStatus}
+                className="shrink-0 cursor-pointer rounded-[6px] bg-main-1 px-4 py-2 text-[14px] font-semibold text-white-1 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                다시 시도
+              </button>
+            </div>
+          ) : null}
+
           {highlightedAssignment ? (
             <div className="flex items-center justify-between gap-4 rounded-[10px] bg-gray-5 px-5 py-4 text-gray-3">
               <div className="flex min-w-0 items-center gap-3">

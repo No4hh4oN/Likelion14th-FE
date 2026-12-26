@@ -10,12 +10,16 @@ import {
   buildCommonSpaceViewerDisplayName,
   DEFAULT_COMMON_SPACE_PROFILE_IMAGE_SRC,
 } from "../author";
+import { getSubmitErrorMessage } from "../qna/submitError";
 import type {
   CommonSpaceNoticeCommentCreateRequest,
   CommonSpaceNoticeCommentImage,
   CommonSpaceNoticeCommentItem,
 } from "../notices/types";
 
+/**
+ * 댓글 목록과 작성창에 필요한 데이터와 등록·재조회 동작이다.
+ */
 type NoticeCommentsSectionProps = {
   /** 댓글이 속한 게시글 식별자 */
   noticeId: number;
@@ -27,6 +31,8 @@ type NoticeCommentsSectionProps = {
   onSubmitComment?: (
     payload: CommonSpaceNoticeCommentCreateRequest,
   ) => Promise<void>;
+  /** 댓글이 등록된 뒤 최신 댓글을 다시 조회하는 핸들러. 등록 실패와 구분하기 위해 따로 받는다. */
+  onRefreshComments?: () => Promise<void>;
   /** 댓글 입력이 막혀 있을 때 보여줄 안내 문구 */
   blockedMessage?: string;
 };
@@ -52,6 +58,20 @@ const DEFAULT_NOTICE_COMMENT_VIEWER_INFO: NoticeCommentViewerInfo = {
  * 댓글 입력창이 자동으로 늘어날 최대 높이다.
  */
 const NOTICE_COMMENT_TEXTAREA_MAX_HEIGHT = 220;
+
+/**
+ * 댓글을 등록하지 못했을 때의 안내 문구다.
+ */
+const NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES = {
+  forbidden: "댓글 작성 권한이 없습니다.",
+  fallback: "댓글 등록에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
+/**
+ * 댓글은 등록됐지만 최신 댓글 목록을 받지 못했을 때의 안내 문구다.
+ */
+const NOTICE_COMMENT_REFRESH_ERROR_MESSAGE =
+  "댓글은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.";
 
 /**
  * 마이페이지 프로필 응답을 댓글 작성자 표시용 데이터로 변환한다.
@@ -113,6 +133,7 @@ export default function NoticeCommentsSection(
     canWriteComment = true,
     initialComments,
     onSubmitComment,
+    onRefreshComments,
     blockedMessage = "댓글을 작성할 수 없습니다.",
   } = props;
 
@@ -120,6 +141,16 @@ export default function NoticeCommentsSection(
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftImagesRef = useRef<NoticeCommentDraftImageItem[]>([]);
+  /** 다른 글로 이동한 뒤 끝난 등록이 재조회를 시작하지 않도록 확인하는 값이다. */
+  const isMountedRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   /**
    * 현재 화면에 렌더링할 댓글 목록이다.
@@ -142,6 +173,11 @@ export default function NoticeCommentsSection(
    * 첨부할 수 없어 제외한 이미지의 안내 문구다.
    */
   const [fileErrorMessage, setFileErrorMessage] = useState("");
+
+  /**
+   * 댓글 등록이나 등록 후 재조회에 실패했음을 알리는 안내 문구다.
+   */
+  const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
   /**
    * 댓글 제출 진행 여부다.
@@ -278,7 +314,23 @@ export default function NoticeCommentsSection(
   }
 
   /**
-   * 댓글 등록을 처리한다.
+   * 등록이 끝난 댓글의 본문과 첨부 이미지를 작성창에서 비운다.
+   */
+  function resetDraft() {
+    clearDraftImages(draftImages);
+    setDraftContent("");
+    setDraftImages([]);
+    setFileErrorMessage("");
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  /**
+   * 댓글을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 본문과 이미지를 유지한다.
+   * 등록하는 동안에는 보낸 내용과 달라지지 않도록 작성창을 잠근다.
+   * 등록 후 재조회만 실패하면 같은 댓글을 다시 등록하지 않도록 작성창을 비우고 등록 완료를 안내한다.
    */
   async function handleSubmitComment() {
     if (
@@ -290,6 +342,7 @@ export default function NoticeCommentsSection(
     }
 
     setIsSubmitting(true);
+    setSubmitErrorMessage("");
 
     try {
       await onSubmitComment({
@@ -297,14 +350,24 @@ export default function NoticeCommentsSection(
         files: draftImages.map((image) => image.file),
       });
 
-      clearDraftImages(draftImages);
-      setDraftContent("");
-      setDraftImages([]);
-      setFileErrorMessage("");
+    } catch (error) {
+      setSubmitErrorMessage(
+        getSubmitErrorMessage(error, NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES),
+      );
+      setIsSubmitting(false);
+      return;
+    }
 
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    resetDraft();
+
+    try {
+      await onRefreshComments?.();
+    } catch {
+      setSubmitErrorMessage(NOTICE_COMMENT_REFRESH_ERROR_MESSAGE);
     } finally {
       setIsSubmitting(false);
     }
@@ -377,6 +440,7 @@ export default function NoticeCommentsSection(
             ref={draftTextareaRef}
             value={draftContent}
             onChange={handleDraftContentChange}
+            readOnly={isSubmitting}
             placeholder="댓글 내용을 입력하세요."
             rows={1}
             className="mt-4 h-auto w-full resize-none bg-transparent text-[15px] leading-[1.27] text-white-1 placeholder:text-gray-5 focus:outline-none"
@@ -397,6 +461,7 @@ export default function NoticeCommentsSection(
                   <button
                     type="button"
                     onClick={() => handleRemoveDraftImage(image.id)}
+                    disabled={isSubmitting}
                     className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-black/60 text-[12px] font-semibold text-white-1"
                     aria-label="첨부 이미지 삭제"
                   >
@@ -413,6 +478,15 @@ export default function NoticeCommentsSection(
               className="mt-3 break-words text-[14px] text-[#ff9ea8]"
             >
               {fileErrorMessage}
+            </p>
+          ) : null}
+
+          {submitErrorMessage ? (
+            <p
+              role="alert"
+              className="mt-3 break-words text-[14px] text-[#ff9ea8]"
+            >
+              {submitErrorMessage}
             </p>
           ) : null}
 
@@ -435,6 +509,7 @@ export default function NoticeCommentsSection(
               type="file"
               accept={IMAGE_UPLOAD_RULE.accept}
               multiple
+              disabled={isSubmitting}
               onChange={handleImageChange}
               className="hidden"
             />

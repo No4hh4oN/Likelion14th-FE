@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import {
   deleteCommonSpaceAssignmentSubmission,
   getCommonSpaceAssignmentDetail,
@@ -14,6 +15,7 @@ import type {
   CommonSpaceAssignmentDetailItem,
   CommonSpaceAssignmentListQuery,
   CommonSpaceAssignmentListResult,
+  CommonSpaceAssignmentSubmissionLookup,
   CommonSpaceAssignmentSubmissionMutationResult,
   CommonSpaceAssignmentSubmissionRequest,
 } from "./types";
@@ -52,30 +54,51 @@ export type CommonSpaceAssignmentDataSource = {
 };
 
 /**
+ * 내 제출을 조회해 미제출과 조회 실패를 구분한다.
+ * 제출 하나의 실패가 과제 목록 전체를 막지 않도록 예외를 던지지 않는다.
+ *
+ * @param projectId 과제 식별자
+ * @returns 제출 정보. 404는 미제출로, 그 밖의 오류는 조회 실패로 반환한다.
+ */
+async function lookUpMySubmission(
+  projectId: number,
+): Promise<CommonSpaceAssignmentSubmissionLookup> {
+  try {
+    return {
+      status: "loaded",
+      submission: await getCommonSpaceAssignmentMySubmission(projectId),
+    };
+  } catch (error) {
+    return isAxiosError(error) && error.response?.status === 404
+      ? { status: "loaded", submission: null }
+      : { status: "failed" };
+  }
+}
+
+/**
  * 실 API를 사용하는 과제 데이터 소스다.
+ * 내 제출 조회에 실패한 과제는 미제출이 아니라 `unknown` 상태로 반환한다.
  */
 export const commonSpaceAssignmentApiDataSource: CommonSpaceAssignmentDataSource = {
   async getList(query = {}) {
     const projects = await getCommonSpaceAssignmentProjects(query);
-    const submissions = await Promise.all(
-      projects.map((project) =>
-        getCommonSpaceAssignmentMySubmission(project.id).catch(() => null),
-      ),
+    const lookups = await Promise.all(
+      projects.map((project) => lookUpMySubmission(project.id)),
     );
 
     return {
       items: projects.map((project, index) =>
-        toCommonSpaceAssignmentListItem(project, submissions[index]),
+        toCommonSpaceAssignmentListItem(project, lookups[index]),
       ),
     };
   },
   async getDetail(projectId) {
-    const [detail, submission] = await Promise.all([
+    const [detail, lookup] = await Promise.all([
       getCommonSpaceAssignmentDetail(projectId),
-      getCommonSpaceAssignmentMySubmission(projectId).catch(() => null),
+      lookUpMySubmission(projectId),
     ]);
 
-    return toCommonSpaceAssignmentDetailItem(detail, submission);
+    return toCommonSpaceAssignmentDetailItem(detail, lookup);
   },
   async submit(projectId, payload) {
     return submitCommonSpaceAssignment(projectId, payload);
