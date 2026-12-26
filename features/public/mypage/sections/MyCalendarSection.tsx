@@ -248,8 +248,22 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     month: todayParts.month,
   });
 
+  /** 사용자의 역할과 트랙으로 정한 기본 트랙 필터입니다. */
+  const defaultCalendarFilter = resolveDefaultCalendarFilter(user);
+  /** 일정 조회에 적용할 트랙 필터입니다. 운영진만 바꿀 수 있습니다. */
   const [calendarTrackFilter, setCalendarTrackFilter] =
-    useState<CalendarTrackFilter>(() => resolveDefaultCalendarFilter(user));
+    useState<CalendarTrackFilter>(defaultCalendarFilter);
+  /** 현재 필터를 정할 때 기준으로 삼은 기본 필터입니다. */
+  const [appliedDefaultFilter, setAppliedDefaultFilter] = useState(
+    defaultCalendarFilter,
+  );
+
+  // 역할이나 트랙이 바뀌면 이전 사용자 기준으로 고른 필터를 버리고 새 기본값에서 시작합니다.
+  if (appliedDefaultFilter !== defaultCalendarFilter) {
+    setAppliedDefaultFilter(defaultCalendarFilter);
+    setCalendarTrackFilter(defaultCalendarFilter);
+  }
+
   const [scheduleItems, setScheduleItems] = useState<ScheduleEventItem[]>([]);
   const [homeworkItems, setHomeworkItems] = useState<HomeworkEventItem[]>([]);
   const [isScheduleLoading, setIsScheduleLoading] = useState(true);
@@ -263,10 +277,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     () => null,
   );
 
-  const resolvedDefaultCalendarFilter = useMemo(
-    () => resolveDefaultCalendarFilter(user),
-    [user],
-  );
   const resolvedUserCalendarTrack = useMemo(
     () => resolveUserCalendarTrack(user),
     [user],
@@ -279,10 +289,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     () => (calendarTrackFilter === "ALL" ? undefined : calendarTrackFilter),
     [calendarTrackFilter],
   );
-
-  useEffect(() => {
-    setCalendarTrackFilter(resolvedDefaultCalendarFilter);
-  }, [resolvedDefaultCalendarFilter]);
 
   useEffect(() => {
     let isMounted = true;

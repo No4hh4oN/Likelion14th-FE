@@ -23,6 +23,11 @@ const ASSIGNMENT_UPLOAD_RULE: UploadRule = { maxSizeMb: 100 };
 const ASSIGNMENT_SUBMIT_MAX_SIZE_MESSAGE = `최대 ${ASSIGNMENT_UPLOAD_RULE.maxSizeMb}MB까지 업로드 가능합니다.`;
 
 /**
+ * 기존 제출 파일이 없을 때의 기본 목록이다. 렌더링마다 참조가 바뀌면 작성 내용이 초기화되므로 하나를 공유한다.
+ */
+const EMPTY_SUBMITTED_FILES: AssignmentSubmittedFile[] = [];
+
+/**
  * AssignmentSubmitDialog 컴포넌트가 받을 props다.
  */
 type AssignmentSubmitDialogProps = {
@@ -131,7 +136,7 @@ export default function AssignmentSubmitDialog({
   onClose,
   onSubmit,
   initialContent = "",
-  initialFiles = [],
+  initialFiles = EMPTY_SUBMITTED_FILES,
   submitButtonLabel = "제출",
   fallbackFocusRef,
 }: AssignmentSubmitDialogProps) {
@@ -170,16 +175,31 @@ export default function AssignmentSubmitDialog({
    */
   const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
+  /**
+   * 작성 내용을 마지막으로 맞춘 열림 상태와 기존 제출이다.
+   * 다시 열리거나 열린 동안 기존 제출이 바뀌면, 이전 내용이 보이지 않도록 렌더링 중에 바로 초기화한다.
+   */
+  const [draftSource, setDraftSource] = useState({
+    isOpen,
+    initialContent: normalizedInitialContent,
+    initialFiles,
+  });
 
-    setDraftContent(normalizedInitialContent);
-    setExistingFiles(initialFiles);
-    setNewFiles([]);
-    setSubmitErrorMessage("");
-  }, [initialFiles, isOpen, normalizedInitialContent]);
+  if (
+    draftSource.isOpen !== isOpen ||
+    draftSource.initialContent !== normalizedInitialContent ||
+    draftSource.initialFiles !== initialFiles
+  ) {
+    setDraftSource({
+      isOpen,
+      initialContent: normalizedInitialContent,
+      initialFiles,
+    });
+
+    if (isOpen) {
+      resetDraft();
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) {
@@ -222,6 +242,16 @@ export default function AssignmentSubmitDialog({
   });
 
   /**
+   * 작성 중인 본문과 파일, 오류 안내를 기존 제출 상태로 되돌린다.
+   */
+  function resetDraft() {
+    setDraftContent(normalizedInitialContent);
+    setExistingFiles(initialFiles);
+    setNewFiles([]);
+    setSubmitErrorMessage("");
+  }
+
+  /**
    * 팝업을 닫고 내부 상태를 초기화한다. 제출 중에는 작성 내용을 잃지 않도록 닫지 않는다.
    *
    * @param forceClose 제출을 마친 뒤처럼 제출 중 표시가 남아 있어도 닫을지 여부
@@ -231,10 +261,7 @@ export default function AssignmentSubmitDialog({
       return;
     }
 
-    setDraftContent(normalizedInitialContent);
-    setExistingFiles(initialFiles);
-    setNewFiles([]);
-    setSubmitErrorMessage("");
+    resetDraft();
     onClose();
   }
 

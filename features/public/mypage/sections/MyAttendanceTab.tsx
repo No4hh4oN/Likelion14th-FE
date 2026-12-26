@@ -166,9 +166,8 @@ export default function MyAttendanceTab({ user }: MyAttendanceTabProps) {
   const [rangeValidationMessage, setRangeValidationMessage] = useState("");
 
   useEffect(() => {
+    // 아기사자가 아니면 안내 문구만 표시하므로 조회 상태를 바꿀 필요가 없습니다.
     if (user.role !== "아기사자") {
-      setIsAttendanceLoading(false);
-      setIsDateLookupLoading(false);
       return;
     }
 
@@ -214,8 +213,6 @@ export default function MyAttendanceTab({ user }: MyAttendanceTabProps) {
 
   useEffect(() => {
     if (user.role !== "아기사자") {
-      setAttendanceByDate(null);
-      setIsDateLookupLoading(false);
       return;
     }
 

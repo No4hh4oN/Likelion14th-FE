@@ -111,11 +111,15 @@ function buildPostPageTokens(
   return tokens;
 }
 
+/**
+ * 마이페이지 활동 탭입니다. 내가 쓴 글을 최신순으로 나누어 보여 주고 아래에 달력을 표시합니다.
+ */
 export default function MyActivityTab({ user }: MyActivityTabProps) {
   const router = useRouter();
   const [postItems, setPostItems] = useState<ActivityPostItem[]>([]);
   const [isPostsLoading, setIsPostsLoading] = useState(true);
   const [postsErrorMessage, setPostsErrorMessage] = useState("");
+  /** 사용자가 마지막으로 선택한 페이지입니다. 글이 줄면 마지막 페이지를 넘을 수 있어 화면에는 currentPostPage를 씁니다. */
   const [postPage, setPostPage] = useState(1);
 
   useEffect(() => {
@@ -292,20 +296,17 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
     [postItems.length],
   );
 
-  useEffect(() => {
-    if (postPage > totalPostPages) {
-      setPostPage(totalPostPages);
-    }
-  }, [postPage, totalPostPages]);
+  /** 실제로 존재하는 페이지 안으로 맞춘 현재 페이지입니다. */
+  const currentPostPage = Math.min(postPage, totalPostPages);
 
   const pagedPostItems = useMemo(() => {
-    const startIndex = (postPage - 1) * POSTS_PAGE_SIZE;
+    const startIndex = (currentPostPage - 1) * POSTS_PAGE_SIZE;
     return postItems.slice(startIndex, startIndex + POSTS_PAGE_SIZE);
-  }, [postItems, postPage]);
+  }, [currentPostPage, postItems]);
 
   const postPageTokens = useMemo(
-    () => buildPostPageTokens(postPage, totalPostPages),
-    [postPage, totalPostPages],
+    () => buildPostPageTokens(currentPostPage, totalPostPages),
+    [currentPostPage, totalPostPages],
   );
 
   /**
@@ -373,8 +374,8 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
           <div className="mt-4 flex items-center justify-center gap-2 text-[12px] text-white/65">
             <button
               type="button"
-              onClick={() => setPostPage((prev) => Math.max(prev - 1, 1))}
-              disabled={postPage === 1}
+              onClick={() => setPostPage(Math.max(currentPostPage - 1, 1))}
+              disabled={currentPostPage === 1}
               className="rounded px-2 py-1 disabled:opacity-35"
             >
               이전
@@ -390,7 +391,7 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
               }
 
               const pageNumber = Number(token);
-              const isActivePage = pageNumber === postPage;
+              const isActivePage = pageNumber === currentPostPage;
 
               return (
                 <button
@@ -411,9 +412,9 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
             <button
               type="button"
               onClick={() =>
-                setPostPage((prev) => Math.min(prev + 1, totalPostPages))
+                setPostPage(Math.min(currentPostPage + 1, totalPostPages))
               }
-              disabled={postPage >= totalPostPages}
+              disabled={currentPostPage >= totalPostPages}
               className="rounded px-2 py-1 disabled:opacity-35"
             >
               다음

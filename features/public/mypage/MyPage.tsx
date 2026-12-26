@@ -5,7 +5,7 @@ import { isAuthFailureError } from "@/lib/authSession";
 import { getAccessToken } from "@/lib/axios";
 import { logout } from "@/features/public/api";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { getMyProfile } from "./api";
 import ProfileSection from "./sections/ProfileSection";
@@ -13,6 +13,10 @@ import EditSection from "./sections/EditSection";
 import HistorySection from "./sections/HistorySection";
 import type { MyPageSection, MyPageUser, MyPageUserApiResponse } from "./types";
 
+/** 진입할 때의 로그인 여부만 확인하므로 이후의 토큰 변경은 구독하지 않습니다. */
+const subscribeNothing = () => () => {};
+
+/** 회원 정보에 값이 없을 때 대신 표시하는 기본값입니다. */
 const DEFAULT_MY_PAGE_USER: MyPageUser = {
   name: "사용자",
   major: "-",
@@ -107,34 +111,31 @@ export default function MyPage() {
   const [currentSection, setCurrentSection] =
     useState<MyPageSection>("profile");
   const [user, setUser] = useState<MyPageUser | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  /** 조회 실패나 로그아웃으로 로그인 화면에 이동하는 중인지 여부입니다. 이동을 마칠 때까지 화면을 비웁니다. */
+  const [isLeaving, setIsLeaving] = useState(false);
+  /** 회원 정보를 기다리는 중인지 여부입니다. 로그인하지 않았으면 조회하지 않으므로 계속 true입니다. */
   const [isProfileLoading, setIsProfileLoading] = useState(true);
+  /** 액세스 토큰이 있는지 여부입니다. 서버는 토큰을 읽을 수 없어 우선 있다고 보고 조회 중 안내를 표시합니다. */
+  const hasAccessToken = useSyncExternalStore(
+    subscribeNothing,
+    () => Boolean(getAccessToken()),
+    () => true,
+  );
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   useEffect(() => {
-    let isMounted = true;
-    const accessToken = getAccessToken();
-
-    if (!accessToken) {
-      if (isMounted) {
-        setIsAuthenticated(false);
-        setIsProfileLoading(false);
-      }
+    if (!getAccessToken()) {
       router.replace(
         buildAuthRedirectUrl(window.location.pathname + window.location.search),
       );
-
-      return () => {
-        isMounted = false;
-      };
+      return;
     }
 
-    setIsAuthenticated(true);
+    /** 화면을 떠난 뒤 도착한 응답은 반영하지 않습니다. */
+    let isMounted = true;
 
     /** 회원 정보를 조회하고, 실패하면 회원 정보를 비운 뒤 로그인 화면으로 이동합니다. */
     const fetchMyProfile = async () => {
-      setIsProfileLoading(true);
-
       try {
         const response = await getMyProfile();
         if (!isMounted) {
@@ -145,7 +146,7 @@ export default function MyPage() {
         if (!isMounted) {
           return;
         }
-        setIsAuthenticated(false);
+        setIsLeaving(true);
         setUser(null);
         // 서버 장애에 복귀 경로를 전달하면 로그인할 때마다 같은 실패로 되돌아오므로 인증 실패만 전달합니다.
         router.replace(
@@ -169,7 +170,7 @@ export default function MyPage() {
     };
   }, [router]);
 
-  if (isAuthenticated === false) {
+  if (isLeaving || (isProfileLoading && !hasAccessToken)) {
     return null;
   }
 
@@ -205,7 +206,7 @@ export default function MyPage() {
     } catch {
       // 서버 요청이 실패해도 logout에서 로컬 세션을 정리하므로 이동을 계속합니다.
     } finally {
-      setIsAuthenticated(false);
+      setIsLeaving(true);
       setUser(null);
       setIsLoggingOut(false);
       router.replace("/auth");

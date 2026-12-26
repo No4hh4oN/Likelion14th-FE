@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   formatRecruitmentPeriod,
@@ -5,6 +6,7 @@ import {
   type RecruitmentStatusProps,
 } from "../../useActiveRecruitment";
 
+/** 데스크톱에서 한 줄로 늘어놓는 파트별 사자와 배치입니다. */
 const desktopLions = [
   {
     id: "head-back",
@@ -24,6 +26,7 @@ const desktopLions = [
   },
 ];
 
+/** 모바일에서 겹쳐 놓는 파트별 사자와 배치입니다. */
 const mobileLions = [
   {
     id: "head-back",
@@ -74,9 +77,13 @@ export default function HeroSection({
           <ul className="relative mx-auto h-[430px] w-[320px] lg:hidden">
             {mobileLions.map((lion) => (
               <li key={`mobile-${lion.id}`} className={lion.className}>
-                <img
+                <Image
                   src={`/images/lions/${lion.id}.webp`}
                   alt="#"
+                  width={427}
+                  height={362}
+                  sizes="165px"
+                  loading="eager"
                   className="h-full w-full object-contain"
                 />
               </li>
@@ -87,9 +94,13 @@ export default function HeroSection({
           <ul className="hidden lg:flex lg:justify-center lg:items-end lg:gap-6">
             {desktopLions.map((lion) => (
               <li key={`desktop-${lion.id}`} className={lion.className}>
-                <img
+                <Image
                   src={`/images/lions/${lion.id}.webp`}
                   alt=""
+                  width={427}
+                  height={362}
+                  sizes="220px"
+                  loading="eager"
                   className="h-full w-full object-contain"
                 />
               </li>

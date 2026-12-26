@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { isAxiosError } from "axios";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
@@ -525,12 +526,16 @@ export default function EditSection({
           프로필 사진
         </p>
         <div className="mt-2 flex justify-center">
-          <div className="h-[92px] w-[92px] overflow-hidden rounded-full bg-[radial-gradient(circle_at_30%_25%,#D8DEF2_0%,#9AA8D2_54%,#6B74A3_100%)]">
+          <div className="relative h-[92px] w-[92px] overflow-hidden rounded-full bg-[radial-gradient(circle_at_30%_25%,#D8DEF2_0%,#9AA8D2_54%,#6B74A3_100%)]">
+            {/* 방금 고른 blob 사진과 허용 목록에 없는 외부 주소도 표시하도록 최적화 서버를 거치지 않습니다. */}
             {photoPreview ? (
-              <img
+              <Image
                 src={photoPreview}
                 alt="프로필 미리보기"
-                className="h-full w-full object-cover"
+                fill
+                unoptimized
+                loading="eager"
+                className="object-cover"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-[32px] font-bold text-[#2F3648]">

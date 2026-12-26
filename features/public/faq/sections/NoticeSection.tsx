@@ -1,20 +1,9 @@
 import React from "react";
 import Image from "next/image";
 
-const IDEAL_MEMBER = [
-  "개인 노트북을 보유하고 있는 분",
-  "삼육대학교 학부 재학생, 휴학생 또는 졸업 유예자",
-  "동아리 기초 조견을 모두 성실히 이행할 수 있는 분",
-];
-
-const SESSION_NOTICE = [
-  "정기세션은 매주 화요일 18시에 진행됩니다.",
-  "각 파트별 세션 일정은 해당 파트의 일정에 따라 추후 조정될 예정입니다.",
-  "시험 전 주 및 시험 기간에는 세션이 진행되지 않습니다.",
-  "활동은 1학기, 여름방학, 2학기 동안 모두 진행됩니다.",
-  "활동 장소는 삼육대학교 교내 강의실 등으로, 추후 공지될 예정입니다.",
-];
-
+/**
+ * 지원 전에 확인할 모집 대상과 정기 세션 안내를 표시합니다.
+ */
 const NoticeSection = () => {
   return (
     <section className="w-full bg-foreground pt-[80px]">

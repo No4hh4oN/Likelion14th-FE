@@ -356,6 +356,63 @@ function buildAssignmentPageTokens(currentPage: number, totalPages: number) {
 }
 
 /**
+ * 표의 헤더를 렌더링합니다.
+ */
+function AssignmentTableHeader() {
+  return (
+    <div className="flex w-full border-b border-gray-6 text-center px-5 py-2 text-[18px] text-white-1">
+      <span className="font-medium flex-2 text-left">과제명</span>
+      <span className="font-medium flex-1 hidden lg:block">파트</span>
+      <span className="font-medium flex-1 hidden lg:block">기간</span>
+      <span className="font-medium flex-1">제출여부</span>
+    </div>
+  );
+}
+
+/** 과제 표의 한 줄이 받는 값입니다. */
+type AssignmentTableRowProps = {
+  /** 표시할 과제 */
+  row: MyAssignmentsTableRow;
+  /** 과제명이나 제출하기 버튼을 눌렀을 때 과제 상세를 여는 함수 */
+  onOpen: (partId: CommonSpacePartId, assignmentId: number) => void;
+};
+
+/**
+ * 과제 표의 한 줄을 렌더링합니다.
+ */
+function AssignmentTableRow({ row, onOpen }: AssignmentTableRowProps) {
+  return (
+    <li className="flex w-full items-center px-5 py-4 text-[18px] text-white-1 ">
+      <button
+        type="button"
+        onClick={() => onOpen(row.partId, row.id)}
+        className="flex-2 truncate text-left cursor-pointer font-medium transition-colors hover:text-main-1"
+      >
+        {row.title}
+      </button>
+      <span className="flex-1 text-white-1 text-center hidden lg:block">
+        {row.partLabel}
+      </span>
+      <span className="flex-1 text-white-1 text-center hidden lg:block">
+        {row.periodLabel}
+      </span>
+      <div className="flex-1 flex justify-center">
+        <button
+          type="button"
+          onClick={() => onOpen(row.partId, row.id)}
+          disabled={row.actionVariant !== "submit"}
+          className={`min-w-[42px] rounded-[6px] px-4 py-2 text-[12px] font-semibold transition-colors lg:min-w-[102px] lg:text-[16px] ${getAssignmentActionClassName(
+            row.actionVariant,
+          )} ${row.actionVariant === "submit" ? "cursor-pointer" : "cursor-default"}`}
+        >
+          {row.actionLabel}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/**
  * 마이페이지 과제 탭을 렌더링합니다.
  */
 export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
@@ -383,7 +440,8 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
    */
   const requestSequenceRef = useRef(0);
   /**
-   * 지난 과제 현재 페이지입니다.
+   * 사용자가 마지막으로 선택한 지난 과제 페이지입니다.
+   * 과제가 줄면 마지막 페이지를 넘을 수 있어 화면에는 currentPastAssignmentPage를 씁니다.
    */
   const [pastAssignmentPage, setPastAssignmentPage] = useState(1);
 
@@ -512,27 +570,33 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
     [pastRows.length],
   );
 
-  useEffect(() => {
-    if (pastAssignmentPage > totalPastAssignmentPages) {
-      setPastAssignmentPage(totalPastAssignmentPages);
-    }
-  }, [pastAssignmentPage, totalPastAssignmentPages]);
+  /**
+   * 실제로 존재하는 페이지 안으로 맞춘 지난 과제 현재 페이지입니다.
+   */
+  const currentPastAssignmentPage = Math.min(
+    pastAssignmentPage,
+    totalPastAssignmentPages,
+  );
 
   /**
    * 현재 페이지에 노출할 지난 과제 행 데이터입니다.
    */
   const pagedPastRows = useMemo(() => {
-    const startIndex = (pastAssignmentPage - 1) * PAST_ASSIGNMENT_PAGE_SIZE;
+    const startIndex =
+      (currentPastAssignmentPage - 1) * PAST_ASSIGNMENT_PAGE_SIZE;
     return pastRows.slice(startIndex, startIndex + PAST_ASSIGNMENT_PAGE_SIZE);
-  }, [pastAssignmentPage, pastRows]);
+  }, [currentPastAssignmentPage, pastRows]);
 
   /**
    * 지난 과제 페이지네이션 토큰입니다.
    */
   const pastAssignmentPageTokens = useMemo(
     () =>
-      buildAssignmentPageTokens(pastAssignmentPage, totalPastAssignmentPages),
-    [pastAssignmentPage, totalPastAssignmentPages],
+      buildAssignmentPageTokens(
+        currentPastAssignmentPage,
+        totalPastAssignmentPages,
+      ),
+    [currentPastAssignmentPage, totalPastAssignmentPages],
   );
 
   /**
@@ -543,55 +607,6 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
     assignmentId: number,
   ) {
     router.push(buildCommonSpaceAssignmentDetailHref(partId, assignmentId));
-  }
-
-  /**
-   * 표의 헤더를 렌더링합니다.
-   */
-  function AssignmentTableHeader() {
-    return (
-      <div className="flex w-full border-b border-gray-6 text-center px-5 py-2 text-[18px] text-white-1">
-        <span className="font-medium flex-2 text-left">과제명</span>
-        <span className="font-medium flex-1 hidden lg:block">파트</span>
-        <span className="font-medium flex-1 hidden lg:block">기간</span>
-        <span className="font-medium flex-1">제출여부</span>
-      </div>
-    );
-  }
-
-  /**
-   * 과제 표의 한 줄을 렌더링합니다.
-   */
-  function AssignmentTableRow({ row }: { row: MyAssignmentsTableRow }) {
-    return (
-      <li className="flex w-full items-center px-5 py-4 text-[18px] text-white-1 ">
-        <button
-          type="button"
-          onClick={() => moveToAssignmentDetail(row.partId, row.id)}
-          className="flex-2 truncate text-left cursor-pointer font-medium transition-colors hover:text-main-1"
-        >
-          {row.title}
-        </button>
-        <span className="flex-1 text-white-1 text-center hidden lg:block">
-          {row.partLabel}
-        </span>
-        <span className="flex-1 text-white-1 text-center hidden lg:block">
-          {row.periodLabel}
-        </span>
-        <div className="flex-1 flex justify-center">
-          <button
-            type="button"
-            onClick={() => moveToAssignmentDetail(row.partId, row.id)}
-            disabled={row.actionVariant !== "submit"}
-            className={`min-w-[42px] rounded-[6px] px-4 py-2 text-[12px] font-semibold transition-colors lg:min-w-[102px] lg:text-[16px] ${getAssignmentActionClassName(
-              row.actionVariant,
-            )} ${row.actionVariant === "submit" ? "cursor-pointer" : "cursor-default"}`}
-          >
-            {row.actionLabel}
-          </button>
-        </div>
-      </li>
-    );
   }
 
   return (
@@ -657,7 +672,11 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
               {ongoingRows.length > 0 ? (
                 <ul>
                   {ongoingRows.map((row) => (
-                    <AssignmentTableRow key={`ongoing-${row.id}`} row={row} />
+                    <AssignmentTableRow
+                      key={`ongoing-${row.id}`}
+                      row={row}
+                      onOpen={moveToAssignmentDetail}
+                    />
                   ))}
                 </ul>
               ) : (
@@ -675,7 +694,11 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
               {pagedPastRows.length > 0 ? (
                 <ul>
                   {pagedPastRows.map((row) => (
-                    <AssignmentTableRow key={`past-${row.id}`} row={row} />
+                    <AssignmentTableRow
+                      key={`past-${row.id}`}
+                      row={row}
+                      onOpen={moveToAssignmentDetail}
+                    />
                   ))}
                 </ul>
               ) : (
@@ -691,9 +714,9 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
               <button
                 type="button"
                 onClick={() =>
-                  setPastAssignmentPage((prev) => Math.max(prev - 1, 1))
+                  setPastAssignmentPage(Math.max(currentPastAssignmentPage - 1, 1))
                 }
-                disabled={pastAssignmentPage === 1}
+                disabled={currentPastAssignmentPage === 1}
                 className="rounded px-2 py-1 disabled:opacity-35"
               >
                 이전
@@ -709,7 +732,7 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
                 }
 
                 const pageNumber = Number(token);
-                const isActivePage = pageNumber === pastAssignmentPage;
+                const isActivePage = pageNumber === currentPastAssignmentPage;
 
                 return (
                   <button
@@ -730,11 +753,14 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
               <button
                 type="button"
                 onClick={() =>
-                  setPastAssignmentPage((prev) =>
-                    Math.min(prev + 1, totalPastAssignmentPages),
+                  setPastAssignmentPage(
+                    Math.min(
+                      currentPastAssignmentPage + 1,
+                      totalPastAssignmentPages,
+                    ),
                   )
                 }
-                disabled={pastAssignmentPage >= totalPastAssignmentPages}
+                disabled={currentPastAssignmentPage >= totalPastAssignmentPages}
                 className="rounded px-2 py-1 disabled:opacity-35"
               >
                 다음

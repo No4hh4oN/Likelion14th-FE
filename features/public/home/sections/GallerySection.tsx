@@ -3,6 +3,7 @@
 import { useRef, useState, MouseEvent } from "react";
 import Image from "next/image";
 
+/** 지난 기수의 활동 카드에 표시할 사진과 설명입니다. */
 const galleryItems = [
   {
     title: "정기세션",
@@ -33,6 +34,9 @@ const galleryItems = [
   },
 ];
 
+/**
+ * 지난 기수의 활동을 가로로 끌어 볼 수 있는 카드 목록으로 소개합니다.
+ */
 export default function GallerySection() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -145,10 +149,14 @@ export default function GallerySection() {
                 {/* 이미지 카드 */}
                 <div className="mb-2.5 lg:mb-8 -mt-2 relative">
                   <div className="group relative w-61.75 h-36.75 lg:w-139.25 lg:h-83 rounded-[10px] lg:rounded-[20px] border-5 lg:border-13 border-main-1 overflow-hidden">
-                    <img
+                    <Image
                       src={item.image}
                       alt={item.title}
-                      className="w-full h-full object-cover object-[50%_100%] transition-transform duration-500 group-hover:scale-110"
+                      fill
+                      sizes="(min-width: 1024px) 557px, 247px"
+                      quality={90}
+                      loading="eager"
+                      className="object-cover object-[50%_100%] transition-transform duration-500 group-hover:scale-110"
                     />
                     {/* 그라데이션 오버레이 */}
                     <div className="absolute w-full h-3/5 lg:h-4/5 bottom-0 bg-linear-to-t from-[#0071C8] via-transparent to-transparent" />
