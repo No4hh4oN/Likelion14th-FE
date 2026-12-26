@@ -11,11 +11,25 @@ export type QnaFileUploadResult = {
 };
 
 /**
+ * 요청은 성공했지만 서버가 파일을 하나도 저장하지 않았다고 응답했는지 확인한다.
+ *
+ * @param response 파일 업로드 응답 본문. 개수를 알려 주지 않는 응답이면 저장된 것으로 본다.
+ * @returns `uploadedCount`가 0 이하의 숫자이면 true
+ */
+function isNothingUploaded(response: unknown): boolean {
+  const uploadedCount = (
+    response as { uploadedCount?: unknown } | null | undefined
+  )?.uploadedCount;
+
+  return typeof uploadedCount === "number" && uploadedCount <= 0;
+}
+
+/**
  * 파일을 한 개씩 순서대로 업로드해 성공한 파일과 실패한 파일을 구분한다.
  * 한 요청에 모두 담으면 일부만 저장됐는지 알 수 없어, 재시도할 때 이미 올라간 파일까지 중복될 수 있다.
  *
  * @param files 업로드할 파일
- * @param upload 파일 하나를 업로드하는 함수
+ * @param upload 파일 하나를 업로드하고 응답 본문을 반환하는 함수
  * @returns 성공한 개수와 실패한 파일, 첫 실패 원인
  */
 export async function uploadQnaFilesOneByOne(
@@ -30,7 +44,10 @@ export async function uploadQnaFilesOneByOne(
 
   for (const file of files) {
     try {
-      await upload(file);
+      if (isNothingUploaded(await upload(file))) {
+        throw new Error("QNA_FILE_NOT_STORED");
+      }
+
       result.uploadedCount += 1;
     } catch (error) {
       result.reason ??= error;

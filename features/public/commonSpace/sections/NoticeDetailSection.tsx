@@ -65,9 +65,19 @@ async function getNoticeDetailSectionData(
 }
 
 /**
- * 공지 상세 레이아웃을 렌더링한다.
+ * 공지 상세 섹션을 렌더링한다.
+ * 다른 글로 이동하면 새로 마운트해 이전 글에서 늦게 끝난 댓글 등록과 조회가 새 화면을 덮지 않게 한다.
  */
-export default function NoticeDetailSection({
+export default function NoticeDetailSection(props: NoticeDetailSectionProps) {
+  return (
+    <NoticeDetailContent key={`${props.partId}:${props.noticeId}`} {...props} />
+  );
+}
+
+/**
+ * 공지 한 건의 상세 레이아웃을 렌더링한다.
+ */
+function NoticeDetailContent({
   partId,
   noticeId,
 }: NoticeDetailSectionProps) {
@@ -128,13 +138,20 @@ export default function NoticeDetailSection({
   }, [noticeId, partId]);
 
   /**
-   * 댓글 등록 이후 상세/목록 상태를 새로 불러온다.
+   * 댓글을 등록한다. 등록 실패만 호출자에게 전달한다.
+   *
+   * @param payload 댓글 본문과 첨부 이미지
    */
   async function handleSubmitComment(
     payload: CommonSpaceNoticeCommentCreateRequest,
   ) {
     await commonSpaceNoticeApiDataSource.createComment(noticeId, payload);
+  }
 
+  /**
+   * 댓글이 등록된 뒤 상세와 목록을 다시 조회한다. 등록 실패와 섞이지 않도록 따로 호출한다.
+   */
+  async function handleRefreshComments() {
     const nextSectionData = await getNoticeDetailSectionData(noticeId, partId);
     setNoticeDetail(nextSectionData.noticeDetail);
     setNoticeItems(nextSectionData.noticeItems);
@@ -269,6 +286,7 @@ export default function NoticeDetailSection({
           canWriteComment
           initialComments={noticeDetail.comments}
           onSubmitComment={handleSubmitComment}
+          onRefreshComments={handleRefreshComments}
         />
 
         <div className="mt-10 grid gap-4 md:grid-cols-2 lg:mt-29">

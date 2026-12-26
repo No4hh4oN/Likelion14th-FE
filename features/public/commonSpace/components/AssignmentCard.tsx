@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import type { AssignmentItem } from "../types";
+import type { AssignmentItem, AssignmentSubmittedFile } from "../types";
 import {
   ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL,
   ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE,
@@ -115,12 +115,32 @@ export default function AssignmentCard({
   const submissionStatusLabel = getAssignmentStatusLabel(
     assignment.submissionState,
   );
-  const submissionFiles = assignment.submissionFiles ?? [];
+  /** 제출 파일 목록의 내용이다. 재조회로 객체만 바뀌었는지 비교하는 데 사용한다. */
+  const submissionFilesKey = JSON.stringify(assignment.submissionFiles ?? []);
+  /**
+   * 카드와 제출 팝업에 표시할 제출 파일이다.
+   * 재조회해도 내용이 같으면 참조를 유지해, 열어 둔 제출 팝업의 작성 내용이 초기화되지 않게 한다.
+   */
+  const submissionFiles = useMemo(
+    () => JSON.parse(submissionFilesKey) as AssignmentSubmittedFile[],
+    [submissionFilesKey],
+  );
   const unsubmittedBodyMessage =
     assignment.bodyMessage ?? "아직 과제를 제출하지 않았습니다.";
   const canModifySubmission = Boolean(assignment.canResubmit);
   const canCancelSubmission = Boolean(assignment.canCancelSubmission);
   const submitDialogButtonLabel = hasSubmission ? "수정 제출" : "제출";
+  /** 팝업이 기존 파일을 준비하는 동안 제출 상태가 바뀌었는지 제출 직전에 확인하는 값이다. */
+  const isUnknownSubmissionRef = useRef(isUnknownSubmission);
+
+  useEffect(() => {
+    isUnknownSubmissionRef.current = isUnknownSubmission;
+  }, [isUnknownSubmission]);
+
+  // 제출 여부를 알 수 없게 되면 팝업을 닫는다. 상태가 복원돼도 저절로 다시 열리지 않게 열림 상태 자체를 바꾼다.
+  if (isUnknownSubmission && isSubmitDialogOpen) {
+    setIsSubmitDialogOpen(false);
+  }
 
   /**
    * 카드 자체에 초점이 있을 때만 Enter·Space 입력을 상세 이동으로 처리한다.
@@ -149,9 +169,18 @@ export default function AssignmentCard({
     setIsSubmitDialogOpen(false);
   }
 
+  /**
+   * 팝업에서 작성한 내용을 제출한다. 그사이 제출 여부를 알 수 없게 됐으면 중복 제출을 막기 위해 보내지 않는다.
+   *
+   * @param payload 제출 본문과 파일
+   */
   function handleSubmit(
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
+    if (isUnknownSubmissionRef.current) {
+      return;
+    }
+
     return onSubmit?.(payload);
   }
 

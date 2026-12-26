@@ -287,7 +287,7 @@ describe("공통공간 홈", () => {
     expect(text()).not.toContain(ASSIGNMENT_ERROR);
   });
 
-  it("제출 취소 뒤 과제 재조회가 실패하면 취소 실패가 아니라 과제 영역 오류로 표시한다", async () => {
+  it("제출 취소 뒤 과제 재조회가 실패하면 취소 완료와 재조회 실패를 구분해 안내한다", async () => {
     const alert = vi.fn();
     vi.stubGlobal("confirm", () => true);
     vi.stubGlobal("alert", alert);
@@ -301,7 +301,10 @@ describe("공통공간 홈", () => {
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
-    expect(text()).toContain(ASSIGNMENT_ERROR);
+    expect(text()).toContain(
+      "과제 제출 취소는 완료되었으나 최신 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.",
+    );
+    expect(text()).toContain("과제 하나");
     expect(text()).toContain("일반 공지");
     expect(get.mock.calls.map(([url]) => url)).toEqual(["/projects"]);
   });

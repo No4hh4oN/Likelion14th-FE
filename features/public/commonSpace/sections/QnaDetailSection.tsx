@@ -176,9 +176,17 @@ async function getQnaDetailSectionData(qnaId: number) {
 }
 
 /**
- * 질의응답 상세 레이아웃을 렌더링한다.
+ * 질의응답 상세 섹션을 렌더링한다.
+ * 다른 질문으로 이동하면 새로 마운트해 이전 질문에서 늦게 끝난 답변 등록과 조회가 새 화면을 덮지 않게 한다.
  */
-export default function QnaDetailSection({
+export default function QnaDetailSection(props: QnaDetailSectionProps) {
+  return <QnaDetailContent key={props.qnaId} {...props} />;
+}
+
+/**
+ * 질문 한 건의 상세 레이아웃을 렌더링한다.
+ */
+function QnaDetailContent({
   partId,
   qnaId,
 }: QnaDetailSectionProps) {
@@ -296,11 +304,18 @@ export default function QnaDetailSection({
   const canWriteAnswer = viewerInfo.role === "운영진";
 
   /**
-   * 답변 등록 이후 상세/목록 상태를 새로 불러온다.
+   * 답변을 등록한다. 등록 실패만 호출자에게 전달한다.
+   *
+   * @param payload 답변 본문과 첨부 이미지
    */
   async function handleSubmitAnswer(payload: CommonSpaceQnaAnswerMutationRequest) {
     await commonSpaceQnaDataSource.createAnswer(qnaId, payload);
+  }
 
+  /**
+   * 답변이 등록된 뒤 상세와 목록을 다시 조회한다. 등록 실패와 섞이지 않도록 따로 호출한다.
+   */
+  async function handleRefreshAnswers() {
     const nextSectionData = await getQnaDetailSectionData(qnaId);
     setQnaDetail(nextSectionData.qnaDetail);
     setQnaItems(nextSectionData.qnaItems);
@@ -374,6 +389,7 @@ export default function QnaDetailSection({
           answers={qnaDetail.answers}
           canWriteAnswer={canWriteAnswer}
           onSubmitAnswer={handleSubmitAnswer}
+          onRefreshAnswers={handleRefreshAnswers}
           writerName={viewerInfo.displayName}
           writerDescription={viewerInfo.description}
           writerProfileImageSrc={viewerInfo.profileImageSrc}

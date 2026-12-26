@@ -21,17 +21,26 @@ vi.mock("@/lib/axios", () => ({
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
+/** 사진만 저장되고 기본 정보 저장은 실패했을 때의 확정 문구입니다. */
 const PARTIAL_SAVE_ERROR =
   "프로필 사진은 변경되었으나 기본 정보 저장에 실패했습니다. 변경 내용을 확인한 뒤 다시 저장해 주세요.";
+/** 사진 업로드에 실패했을 때의 확정 문구입니다. */
 const PHOTO_ERROR = "프로필 사진 업로드에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+/** 내 제출 조회에 실패했을 때의 확정 문구입니다. */
 const UNKNOWN_MESSAGE = "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
 /** GET 경로별 응답입니다. */
 let responses: Record<string, () => unknown>;
+/** 화면을 렌더링하는 문서 안의 요소입니다. */
 let container: HTMLDivElement;
+/** container에 연결한 React 루트입니다. */
 let root: Root;
 
-/** 서버가 상태 코드로 응답한 실패를 만듭니다. */
+/**
+ * 서버가 상태 코드로 응답한 실패를 만듭니다.
+ *
+ * @param status HTTP 상태 코드
+ */
 function httpError(status: number) {
   return new AxiosError("failed", "ERR", { headers: new AxiosHeaders() }, null, {
     status,
@@ -39,14 +48,21 @@ function httpError(status: number) {
   } as AxiosResponse);
 }
 
+/** 대기 중인 요청과 상태 갱신을 모두 반영합니다. */
 async function flush() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
+/** 현재 화면에 표시된 전체 문구입니다. */
 const text = () => container.textContent ?? "";
 
+/**
+ * 문구나 접근성 이름이 일치하는 첫 버튼을 누르고 결과를 반영합니다.
+ *
+ * @param label 버튼의 문구 또는 aria-label
+ */
 async function click(label: string) {
   const button = [...container.querySelectorAll("button")].find(
     (item) => item.textContent === label || item.getAttribute("aria-label") === label,
@@ -91,7 +107,11 @@ describe("마이페이지 프로필 수정", () => {
   /** 현재 화면에 표시된 프로필 사진 주소입니다. */
   const photoSrc = () => container.querySelector("img")?.getAttribute("src");
 
-  /** 정보 수정 화면에서 새 사진을 고르고 필요하면 전화번호도 바꿉니다. */
+  /**
+   * 정보 수정 화면에서 새 사진을 고르고 필요하면 전화번호도 바꿉니다.
+   *
+   * @param options.phone 새 전화번호. 없으면 사진만 바꿉니다.
+   */
   async function editProfile({ phone }: { phone?: string }) {
     await act(async () => root.render(createElement(MyPage)));
     await flush();
@@ -166,6 +186,7 @@ describe("마이페이지 프로필 수정", () => {
 
 describe("마이페이지 과제 탭", () => {
   it("제출 조회가 실패한 과제를 미제출로 표시하지 않고, 다시 시도하면 실제 상태를 복원한다", async () => {
+    /** 두 과제에 공통인 목록 API 필드입니다. */
     const project = { description: "", startDate: "2020-01-01T00:00:00", status: "ACTIVE" };
     responses["/projects"] = () => [
       { ...project, id: 1, title: "진행 과제", deadline: "2099-01-01T00:00:00" },
@@ -173,6 +194,7 @@ describe("마이페이지 과제 탭", () => {
     ];
     responses["/projects/1/submit"] = () => Promise.reject(httpError(500));
     responses["/projects/2/submit"] = () => Promise.reject(httpError(500));
+    /** 공통 과제만 조회하도록 트랙이 없는 아기사자입니다. */
     const user = { name: "사자", major: "", generation: "", role: "아기사자", track: null } as const;
     await act(async () => root.render(createElement(MyAssignmentsTab, { user })));
     await flush();
@@ -184,6 +206,7 @@ describe("마이페이지 과제 탭", () => {
     );
 
     // 재시도에서 목록까지 실패해도 표시 중인 과제와 다시 시도 버튼이 사라지면 안 됩니다.
+    /** 재시도 실패를 재현한 뒤 되돌릴 정상 목록 응답입니다. */
     const listProjects = responses["/projects"];
     responses["/projects"] = () => Promise.reject(httpError(500));
     await click("다시 시도");

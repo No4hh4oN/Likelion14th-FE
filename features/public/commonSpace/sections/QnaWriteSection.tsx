@@ -71,6 +71,8 @@ type QnaWriteToolbarButtonProps = {
   className?: string;
   /** 버튼 클릭 시 실행할 핸들러 */
   onPress?: () => void;
+  /** 본문을 편집할 수 없어 버튼을 막을지 여부 */
+  disabled?: boolean;
 };
 
 type QnaWriteColorButtonProps = {
@@ -82,6 +84,8 @@ type QnaWriteColorButtonProps = {
   inputRef: React.RefObject<HTMLInputElement | null>;
   /** 버튼 클릭 시 실행할 핸들러 */
   onPress: () => void;
+  /** 본문을 편집할 수 없어 색상 선택을 막을지 여부 */
+  disabled?: boolean;
   /** 색상 변경 시 실행할 핸들러 */
   onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
 };
@@ -180,6 +184,7 @@ function QnaWriteToolbarButton({
   children,
   className,
   onPress,
+  disabled,
 }: QnaWriteToolbarButtonProps) {
   return (
     <button
@@ -188,7 +193,8 @@ function QnaWriteToolbarButton({
         event.preventDefault();
         onPress?.();
       }}
-      className={`text-[20px] font-medium text-gray-4 transition-colors hover:text-white-1 ${className ?? ""}`}
+      disabled={disabled}
+      className={`text-[20px] font-medium text-gray-4 transition-colors enabled:hover:text-white-1 disabled:opacity-50 ${className ?? ""}`}
       aria-label={label}
       title={title ?? label}
     >
@@ -206,6 +212,7 @@ function QnaWriteColorButton({
   inputRef,
   onPress,
   onChange,
+  disabled,
 }: QnaWriteColorButtonProps) {
   return (
     <>
@@ -215,7 +222,8 @@ function QnaWriteColorButton({
           event.preventDefault();
           onPress();
         }}
-        className="relative h-8 w-4 text-[20px] -ml-0.5 font-medium text-gray-4 transition-colors hover:text-white-1"
+        disabled={disabled}
+        className="relative h-8 w-4 text-[20px] -ml-0.5 font-medium text-gray-4 transition-colors enabled:hover:text-white-1 disabled:opacity-50"
         aria-label="글자 색상 변경"
         title="글자 색상 변경"
       >
@@ -233,6 +241,7 @@ function QnaWriteColorButton({
         type="color"
         value={color}
         onChange={onChange}
+        disabled={disabled}
         className="sr-only mt-8"
         tabIndex={-1}
       />
@@ -354,6 +363,12 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
    * 등록 처리 중 여부다.
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  /**
+   * 질문 내용과 새 첨부를 바꿀 수 없는지 여부다.
+   * 서버로 보내는 중이거나 이미 등록된 질문과 화면의 내용이 달라지지 않게 한다.
+   */
+  const isDraftLocked = isSubmitting || uploadFailure !== null;
 
   /**
    * 현재 선택된 글자 색상이다.
@@ -565,7 +580,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
    * 툴바 버튼에서 사용할 편집 명령을 실행한다.
    */
   function runEditorCommand(command: string, value?: string) {
-    if (!editorRef.current || uploadFailure) {
+    if (!editorRef.current || isDraftLocked) {
       return;
     }
 
@@ -661,7 +676,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
 
   /**
    * 질문을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 내용과 첨부파일을 유지한다.
-   * 성공하면 이동이 끝날 때까지 버튼을 비활성화해 같은 질문이 두 번 등록되지 않게 한다.
+   * 등록하는 동안에는 보낸 내용과 달라지지 않도록 입력을 잠그고, 성공하면 이동이 끝날 때까지 버튼을 비활성화해 같은 질문이 두 번 등록되지 않게 한다.
    */
   async function handleSubmitQuestion() {
     if (!canSubmit || questionPartId === "") {
@@ -675,6 +690,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
     }
 
     setIsSubmitting(true);
+    setIsQuestionPartDropdownOpen(false);
     setSubmitErrorMessage("");
 
     try {
@@ -723,7 +739,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               type="checkbox"
               checked={isSecret}
               onChange={(event) => setIsSecret(event.target.checked)}
-              disabled={uploadFailure !== null}
+              disabled={isDraftLocked}
               className="h-4 w-4 accent-main-1"
             />
             비밀글 등록
@@ -791,10 +807,10 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
             <button
               type="button"
               onClick={toggleQuestionPartDropdown}
-              disabled={uploadFailure !== null}
+              disabled={isDraftLocked}
               className="flex h-[54px] w-full items-center justify-between border-b border-gray-4 text-left cursor-pointer"
               aria-haspopup="listbox"
-              aria-expanded={isQuestionPartDropdownOpen}
+              aria-expanded={isQuestionPartDropdownOpen && !isDraftLocked}
               aria-label="질문 트랙 선택"
             >
               <span
@@ -825,7 +841,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               </svg>
             </button>
 
-            {isQuestionPartDropdownOpen ? (
+            {isQuestionPartDropdownOpen && !isDraftLocked ? (
               <div className="absolute left-0 top-[calc(100%+12px)] z-30 w-full overflow-hidden rounded-[16px] border border-[#5B6170] bg-[#2F323A] shadow-[0_18px_36px_rgba(0,0,0,0.32)]">
                 <ul role="listbox" aria-label="질문 트랙 목록" className="p-2">
                   {QNA_TRACK_OPTIONS.map((option) => {
@@ -893,7 +909,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               type="file"
               accept={IMAGE_UPLOAD_RULE.accept}
               multiple
-              disabled={uploadFailure !== null}
+              disabled={isDraftLocked}
               onChange={handleFileChange}
               className="hidden"
             />
@@ -918,7 +934,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               id={fileInputId}
               type="file"
               multiple
-              disabled={uploadFailure !== null}
+              disabled={isDraftLocked}
               onChange={handleFileChange}
               className="hidden"
             />
@@ -928,48 +944,56 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               label="B"
               title="굵게"
               onPress={() => runEditorCommand("bold")}
+              disabled={isDraftLocked}
             />
             <QnaWriteToolbarButton
               label="U"
               title="밑줄"
               className="underline decoration-[1.5px] underline-offset-[3px]"
               onPress={() => runEditorCommand("underline")}
+              disabled={isDraftLocked}
             />
             <QnaWriteToolbarButton
               label="T"
               title="취소선"
               className="line-through decoration-[1.5px]"
               onPress={() => runEditorCommand("strikeThrough")}
+              disabled={isDraftLocked}
             />
             <QnaWriteColorButton
               color={selectedTextColor}
               inputId={colorInputId}
               inputRef={colorInputRef}
               onPress={openTextColorPicker}
+              disabled={isDraftLocked}
               onChange={handleTextColorChange}
             />
             <span className="text-[18px] text-gray-4">|</span>
             <QnaWriteToolbarButton
               label="왼쪽 정렬"
               onPress={() => runEditorCommand("justifyLeft")}
+              disabled={isDraftLocked}
             >
               <QnaWriteAlignIcon variant="left" />
             </QnaWriteToolbarButton>
             <QnaWriteToolbarButton
               label="가운데 정렬"
               onPress={() => runEditorCommand("justifyCenter")}
+              disabled={isDraftLocked}
             >
               <QnaWriteAlignIcon variant="center" />
             </QnaWriteToolbarButton>
             <QnaWriteToolbarButton
               label="오른쪽 정렬"
               onPress={() => runEditorCommand("justifyRight")}
+              disabled={isDraftLocked}
             >
               <QnaWriteAlignIcon variant="right" />
             </QnaWriteToolbarButton>
             <QnaWriteToolbarButton
               label="양쪽 정렬"
               onPress={() => runEditorCommand("justifyFull")}
+              disabled={isDraftLocked}
             >
               <QnaWriteAlignIcon variant="justify" />
             </QnaWriteToolbarButton>
@@ -1003,7 +1027,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          readOnly={uploadFailure !== null}
+          readOnly={isDraftLocked}
           placeholder={QNA_WRITE_TITLE_PLACEHOLDER}
           className="mt-8 h-20 w-full rounded-[10px] bg-gray-6 px-8 text-[28px] font-semibold text-white-1 placeholder:text-gray-5 focus:outline-none"
         />
@@ -1022,7 +1046,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
 
           <div
             ref={editorRef}
-            contentEditable={uploadFailure === null}
+            contentEditable={!isDraftLocked}
             suppressContentEditableWarning
             onInput={handleEditorInput}
             onKeyUp={rememberEditorSelection}

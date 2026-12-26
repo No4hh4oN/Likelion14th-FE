@@ -183,6 +183,8 @@ export type CommonSpaceUnconfirmedAssignment = {
   action: "submitted" | "cancelled";
   /** 재조회로 확인할 때까지 이전 상태 대신 표시할 과제 */
   item: CommonSpaceAssignmentListItem;
+  /** 완료 후 재조회에 실패해 사용자에게 안내해야 하는지 여부 */
+  isRefreshFailed: boolean;
 };
 
 /**

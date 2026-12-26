@@ -30,6 +30,12 @@ export const ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE =
   "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
 /**
+ * 과제 제출은 성공했지만 과제 목록을 다시 불러오지 못했을 때의 안내 문구다.
+ */
+export const ASSIGNMENT_LIST_REFRESH_ERROR_MESSAGE =
+  "과제 제출은 완료되었으나 최신 목록을 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+
+/**
  * 제출 취소는 성공했지만 최신 정보를 다시 불러오지 못했을 때의 안내 문구다.
  */
 export const ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE =
@@ -368,28 +374,6 @@ export function toCancelledAssignmentItem(
     canResubmit: false,
     canCancelSubmission: false,
   };
-}
-
-/**
- * 재조회한 목록에서 내용이 그대로인 과제는 이전 객체를 유지한다.
- * 다른 과제의 상태를 다시 확인하는 동안 열어 둔 제출 팝업의 작성 내용이 초기화되지 않게 한다.
- *
- * @param previousItems 화면에 표시 중인 과제 목록
- * @param nextItems 새로 조회한 과제 목록
- * @returns 새 목록과 내용·순서가 같고, 바뀌지 않은 항목은 이전 객체를 재사용한 목록
- */
-export function reuseUnchangedAssignmentItems(
-  previousItems: CommonSpaceAssignmentListItem[],
-  nextItems: CommonSpaceAssignmentListItem[],
-) {
-  return nextItems.map((nextItem) => {
-    const previousItem = previousItems.find((item) => item.id === nextItem.id);
-
-    return previousItem &&
-      JSON.stringify(previousItem) === JSON.stringify(nextItem)
-      ? previousItem
-      : nextItem;
-  });
 }
 
 /**

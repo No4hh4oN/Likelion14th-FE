@@ -43,14 +43,3 @@ export function getSubmitErrorMessage(
     getServerMessage(error) || messages.fallback,
   );
 }
-
-/**
- * 등록은 끝났고 이후 화면을 갱신하는 조회만 실패했는지 확인한다.
- * 이 경우를 등록 실패로 안내하면 같은 글을 다시 등록하게 된다.
- *
- * @param error 등록과 재조회를 함께 처리하는 작업에서 발생한 예외
- * @returns 조회(GET) 요청에서 발생한 오류이면 true
- */
-export function isRefreshError(error: unknown): boolean {
-  return isAxiosError(error) && error.config?.method?.toLowerCase() === "get";
-}

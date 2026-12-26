@@ -7,7 +7,7 @@ import { IMAGE_UPLOAD_RULE, validateUploadFiles } from "@/lib/uploadValidation";
 import DetailAttachmentList from "./DetailAttachmentList";
 import type { CommonSpaceQnaAnswerSubmission } from "../qna/api";
 import { QnaFileUploadError } from "../qna/fileUpload";
-import { getSubmitErrorMessage, isRefreshError } from "../qna/submitError";
+import { getSubmitErrorMessage } from "../qna/submitError";
 import type {
   CommonSpaceQnaAnswerImage,
   CommonSpaceQnaAnswerItem,
@@ -25,6 +25,8 @@ type QnaAnswersSectionProps = {
   onSubmitAnswer?: (
     payload: CommonSpaceQnaAnswerSubmission,
   ) => Promise<void> | void;
+  /** 답변이 등록된 뒤 최신 답변을 다시 조회하는 핸들러. 등록 실패와 구분하기 위해 따로 받는다. */
+  onRefreshAnswers?: () => Promise<void>;
   /** 작성 폼 상단에 표시할 작성자명 */
   writerName?: string;
   /** 작성 폼 상단에 표시할 작성자 부가 정보 */
@@ -132,6 +134,7 @@ export default function QnaAnswersSection({
   answers,
   canWriteAnswer = false,
   onSubmitAnswer,
+  onRefreshAnswers,
   writerName = "운영진",
   writerDescription = "멋쟁이사자처럼 삼육대학교",
   writerProfileImageSrc = "/images/defaultProf.webp",
@@ -141,6 +144,16 @@ export default function QnaAnswersSection({
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  /** 다른 글로 이동한 뒤 끝난 등록이 재조회를 시작하지 않도록 확인하는 값이다. */
+  const isMountedRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   /**
    * 작성 중인 답변 본문이다.
@@ -173,6 +186,11 @@ export default function QnaAnswersSection({
    * 답변 제출 처리 중 여부다.
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  /**
+   * 본문과 새 첨부를 바꿀 수 없는지 여부다. 서버로 보냈거나 이미 저장된 답변과 화면이 달라지지 않게 한다.
+   */
+  const isDraftLocked = isSubmitting || uploadFailure !== null;
 
   /**
    * 모달에 띄운 답변 이미지다.
@@ -291,7 +309,6 @@ export default function QnaAnswersSection({
         registeredAnswer: uploadFailure?.registeredAnswer,
       });
 
-      resetDraft();
     } catch (error) {
       if (error instanceof QnaFileUploadError) {
         setDraftImages((prev) =>
@@ -302,14 +319,26 @@ export default function QnaAnswersSection({
           uploadedCount: (prev?.uploadedCount ?? 0) + error.uploadedCount,
           reasonMessage: getSubmitErrorMessage(error.reason, { fallback: "" }),
         }));
-      } else if (isRefreshError(error)) {
-        resetDraft();
-        setSubmitErrorMessage(QNA_ANSWER_REFRESH_ERROR_MESSAGE);
       } else {
         setSubmitErrorMessage(
           getSubmitErrorMessage(error, QNA_ANSWER_SUBMIT_ERROR_MESSAGES),
         );
       }
+
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    resetDraft();
+
+    try {
+      await onRefreshAnswers?.();
+    } catch {
+      setSubmitErrorMessage(QNA_ANSWER_REFRESH_ERROR_MESSAGE);
     } finally {
       setIsSubmitting(false);
     }
@@ -385,7 +414,7 @@ export default function QnaAnswersSection({
             ref={draftTextareaRef}
             value={draftContent}
             onChange={handleDraftContentChange}
-            readOnly={uploadFailure !== null}
+            readOnly={isDraftLocked}
             placeholder="답변 내용을 입력하세요."
             rows={1}
             className="mt-4 h-auto w-full resize-none bg-transparent text-[15px] leading-[1.27] text-white-1 placeholder:text-gray-5 focus:outline-none"
@@ -406,6 +435,7 @@ export default function QnaAnswersSection({
                   <button
                     type="button"
                     onClick={() => handleRemoveDraftImage(image.id)}
+                    disabled={isSubmitting}
                     className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-black/60 text-[12px] font-semibold text-white-1"
                     aria-label="첨부 이미지 삭제"
                   >
@@ -466,7 +496,7 @@ export default function QnaAnswersSection({
               type="file"
               accept={IMAGE_UPLOAD_RULE.accept}
               multiple
-              disabled={uploadFailure !== null}
+              disabled={isDraftLocked}
               onChange={handleImageChange}
               className="hidden"
             />

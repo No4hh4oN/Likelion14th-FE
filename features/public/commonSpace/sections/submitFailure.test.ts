@@ -30,32 +30,46 @@ const router = { push };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("next/image", () => ({ default: () => null }));
 
+/** 제출 후 목록 재조회만 실패했을 때의 확정 문구입니다. */
 const LIST_REFRESH_ERROR =
   "과제 제출은 완료되었으나 최신 목록을 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+/** 제출 후 상세 재조회만 실패했을 때의 확정 문구입니다. */
 const DETAIL_REFRESH_ERROR =
   "과제 제출은 완료되었으나 최신 제출 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+/** 내 제출 조회에 실패했을 때의 확정 문구입니다. */
 const UNKNOWN_MESSAGE =
   "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+/** 제출 취소 후 재조회만 실패했을 때의 확정 문구입니다. */
 const CANCEL_REFRESH_ERROR =
   "과제 제출 취소는 완료되었으나 최신 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+/** 답변 이미지 일부만 실패했을 때의 확정 문구입니다. */
 const PARTIAL_IMAGE_ERROR =
   "답변은 등록되었으나 일부 첨부 이미지 업로드에 실패했습니다. 실패한 이미지만 다시 시도해 주세요.";
+/** 답변 이미지가 모두 실패했을 때의 확정 문구입니다. */
 const IMAGE_ERROR =
   "답변은 등록되었으나 첨부 이미지 업로드에 실패했습니다. 이미지만 다시 시도해 주세요.";
+/** 질문 첨부 일부만 실패했을 때의 확정 문구입니다. */
 const PARTIAL_UPLOAD_ERROR =
   "질문은 등록되었으나 일부 첨부파일 업로드에 실패했습니다. 실패한 파일만 다시 업로드하거나 등록된 질문으로 이동할 수 있습니다.";
+/** 질문 첨부가 모두 실패했을 때의 확정 문구입니다. */
 const UPLOAD_ERROR =
   "질문은 등록되었으나 첨부파일 업로드에 실패했습니다. 첨부파일만 다시 업로드하거나 등록된 질문으로 이동할 수 있습니다.";
 
 /** `메서드 경로`별 응답입니다. 테스트마다 필요한 항목만 바꿔 실패를 재현합니다. */
 let handlers: Record<string, (body: unknown) => unknown>;
+/** 화면을 렌더링하는 문서 안의 요소입니다. */
 let container: HTMLDivElement;
+/** container에 연결한 React 루트입니다. */
 let root: Root;
 
-/** 서버가 상태 코드와 본문으로 응답한 실패를 만듭니다. */
-function httpError(status: number, message?: string, method = "post") {
-  const config = { headers: new AxiosHeaders(), method };
-  return new AxiosError("failed", "ERR", config, null, {
+/**
+ * 서버가 상태 코드와 본문으로 응답한 실패를 만듭니다.
+ *
+ * @param status HTTP 상태 코드
+ * @param message 응답 본문의 실패 사유
+ */
+function httpError(status: number, message?: string) {
+  return new AxiosError("failed", "ERR", { headers: new AxiosHeaders() }, null, {
     status,
     data: { message },
   } as AxiosResponse);
@@ -69,7 +83,22 @@ function uploadTimeout() {
   });
 }
 
-/** 주어진 오류로 거부되는 응답을 만듭니다. */
+/** 외부에서 완료 시점을 정하는 응답입니다. 요청이 진행 중인 화면을 재현합니다. */
+function deferred() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/**
+ * 주어진 오류로 거부되는 응답을 만듭니다.
+ *
+ * @param error 요청이 거부될 때 전달할 오류
+ */
 const fail = (error: unknown) => () => Promise.reject(error);
 
 /** 대기 중인 요청과 상태 갱신을 모두 반영합니다. */
@@ -79,6 +108,11 @@ async function flush() {
   });
 }
 
+/**
+ * 화면을 렌더링하고 첫 조회까지 반영합니다. 다시 호출하면 같은 루트에서 속성만 바꿔 화면 전환을 재현합니다.
+ *
+ * @param element 렌더링할 화면
+ */
 async function render(element: ReactElement) {
   await act(async () => root.render(element));
   await flush();
@@ -87,20 +121,36 @@ async function render(element: ReactElement) {
 /** 제출 팝업(Portal)까지 포함한 화면 전체 문구입니다. */
 const text = () => document.body.textContent ?? "";
 
+/**
+ * 문구가 정확히 일치하는 버튼을 모두 찾습니다.
+ *
+ * @param label 버튼 문구
+ */
 function buttons(label: string) {
   return [...document.body.querySelectorAll("button")].filter(
     (button) => button.textContent === label,
   );
 }
 
-async function click(label: string) {
-  const [button] = buttons(label);
+/**
+ * 문구가 일치하는 버튼을 누르고 결과를 반영합니다.
+ *
+ * @param label 버튼 문구
+ * @param index 같은 문구의 버튼이 여러 개일 때 누를 순서
+ */
+async function click(label: string, index = 0) {
+  const button = buttons(label)[index];
   expect(button, label).toBeDefined();
   await act(async () => button.click());
   await flush();
 }
 
-/** React가 감지하도록 입력창의 값을 바꿉니다. */
+/**
+ * React가 감지하도록 입력창의 값을 바꿉니다.
+ *
+ * @param selector 입력창 선택자
+ * @param value 입력할 값
+ */
 async function type(selector: string, value: string) {
   const field = document.body.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector)!;
   await act(async () => {
@@ -109,6 +159,13 @@ async function type(selector: string, value: string) {
   });
 }
 
+/**
+ * 파일 입력에서 파일을 선택합니다.
+ *
+ * @param selector 파일 입력 선택자
+ * @param names 선택할 파일 이름
+ * @param mimeType 선택할 파일의 MIME 타입
+ */
 async function attach(selector: string, names: string[], mimeType = "image/png") {
   const input = document.body.querySelector<HTMLInputElement>(selector)!;
   Object.defineProperty(input, "files", {
@@ -118,14 +175,23 @@ async function attach(selector: string, names: string[], mimeType = "image/png")
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
 }
 
-/** 특정 요청의 본문을 요청 순서대로 반환합니다. */
+/**
+ * 특정 요청의 본문을 요청 순서대로 반환합니다.
+ *
+ * @param method HTTP 메서드
+ * @param url 요청 경로
+ */
 function bodies(method: string, url: string) {
   return request.mock.calls
     .filter(([calledMethod, calledUrl]) => calledMethod === method && calledUrl === url)
     .map(([, , body]) => body);
 }
 
-/** 업로드 요청에 담긴 파일 이름을 요청별로 반환합니다. */
+/**
+ * 업로드 요청에 담긴 파일 이름을 요청별로 반환합니다.
+ *
+ * @param url 업로드 경로
+ */
 function uploadedNames(url: string) {
   return bodies("POST", url).map((body) =>
     (body as FormData).getAll("files").map((file) => (file as File).name),
@@ -137,12 +203,14 @@ beforeEach(() => {
   URL.createObjectURL = () => "blob:preview";
   URL.revokeObjectURL = () => {};
 
+  /** 목록과 상세 API에 공통인 과제 필드입니다. */
   const project = {
     title: "과제 하나",
     description: "설명",
     startDate: "2026-01-01T00:00:00",
     status: "ACTIVE",
   };
+  /** 질문 상세 API의 질문 본문입니다. */
   const qna = {
     qnaId: 5,
     title: "질문",
@@ -153,6 +221,7 @@ beforeEach(() => {
     createdAt: "2026-01-01T00:00:00",
     updatedAt: "2026-01-01T00:00:00",
   };
+  /** 공지 상세 API의 공지 본문입니다. */
   const notice = {
     noticeId: 3,
     title: "공지",
@@ -209,16 +278,15 @@ afterEach(async () => {
 });
 
 describe("내 과제 제출 상태 조회", () => {
+  /** 과제 7번의 제출 상태를 표시하는 화면들입니다. */
   const screens = [
     ["목록", () => createElement(AssignmentSection, { partId: "all" })],
     ["상세", () => createElement(AssignmentDetailSection, { partId: "all", assignmentId: 7 })],
+    ["홈", () => createElement(HomeSection, { partId: "all" })],
   ] as const;
 
-  it.each([
-    ...screens,
-    ["홈", () => createElement(HomeSection, { partId: "all" })],
-  ] as const)("%s: 500이면 미제출 대신 확인 실패를 안내하고, 다시 시도하면 실제 상태를 복원한다", async (_, element) => {
-    handlers["GET /projects/7/submit"] = fail(httpError(500, undefined, "get"));
+  it.each(screens)("%s: 500이면 미제출 대신 확인 실패를 안내하고, 다시 시도하면 실제 상태를 복원한다", async (_, element) => {
+    handlers["GET /projects/7/submit"] = fail(httpError(500));
     await render(element());
 
     expect(text()).toContain("상태 확인 실패");
@@ -265,6 +333,8 @@ describe("내 과제 제출 상태 조회", () => {
     ["목록의 내 제출", LIST_REFRESH_ERROR, "GET /projects/7/submit", screens[0][1]],
     ["상세", DETAIL_REFRESH_ERROR, "GET /projects/7", screens[1][1]],
     ["상세의 내 제출", DETAIL_REFRESH_ERROR, "GET /projects/7/submit", screens[1][1]],
+    ["홈", LIST_REFRESH_ERROR, "GET /projects", screens[2][1]],
+    ["홈의 내 제출", LIST_REFRESH_ERROR, "GET /projects/7/submit", screens[2][1]],
   ] as const)("제출 후 %s 재조회만 실패하면 제출 완료로 안내하고 다시 제출하지 않는다", async (_, message, key, element) => {
     await render(element());
     await act(async () => buttons("과제 제출하기")[0].click());
@@ -293,6 +363,8 @@ describe("내 과제 제출 상태 조회", () => {
     ["목록의 내 제출", "GET /projects/7/submit", screens[0][1]],
     ["상세", "GET /projects/7", screens[1][1]],
     ["상세의 내 제출", "GET /projects/7/submit", screens[1][1]],
+    ["홈", "GET /projects", screens[2][1]],
+    ["홈의 내 제출", "GET /projects/7/submit", screens[2][1]],
   ] as const)("제출 취소 후 %s 재조회만 실패하면 취소 완료로 안내하고 다시 취소하지 않는다", async (_, key, element) => {
     const alert = vi.fn();
     vi.stubGlobal("confirm", () => true);
@@ -344,10 +416,12 @@ describe("내 과제 제출 상태 조회", () => {
 });
 
 describe("댓글·답변 등록 실패", () => {
+  /** 등록 실패 처리를 공유하는 작성창의 이름, 등록 요청, 화면입니다. */
   const forms = [
     ["댓글", "POST /notice/3/comments", () => createElement(NoticeDetailSection, { partId: "all", noticeId: 3 })],
     ["답변", "POST /community/qna/5/answer", () => createElement(QnaDetailSection, { partId: "all", qnaId: 5 })],
   ] as const;
+  /** 실패 종류와 응답, 화면에 표시할 문구입니다. */
   const errors = [
     ["403", httpError(403, "Forbidden"), (name: string) => `${name} 작성 권한이 없습니다.`],
     ["서버 사유", httpError(400, "내용이 너무 깁니다."), () => "내용이 너무 깁니다."],
@@ -377,7 +451,7 @@ describe("댓글·답변 등록 실패", () => {
   ] as const)("%s 등록 후 재조회만 실패하면 등록 완료를 안내하고 작성창을 비운다", async (name, key, element) => {
     await render(element());
     await type("textarea", "등록할 문구");
-    handlers[key] = fail(httpError(500, undefined, "get"));
+    handlers[key] = fail(httpError(500));
     await click("등록하기");
 
     expect(text()).toContain(`${name}은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.`);
@@ -407,6 +481,190 @@ describe("댓글·답변 등록 실패", () => {
   });
 });
 
+describe("과제 두 건의 요청이 겹칠 때", () => {
+  /** 카드를 여러 장 표시하는 화면들입니다. */
+  const listScreens = [
+    ["목록", () => createElement(AssignmentSection, { partId: "all" })],
+    ["홈", () => createElement(HomeSection, { partId: "all" })],
+  ] as const;
+
+  beforeEach(() => {
+    /** 7번과 같은 내용으로 만든 두 번째 과제의 목록 항목입니다. */
+    const [project] = handlers["GET /projects"](undefined) as object[];
+    handlers["GET /projects"] = () => [project, { ...project, id: 8, title: "과제 둘" }];
+    handlers["GET /projects/8/submit"] = () => ({ submitted: false });
+    handlers["DELETE /projects/8/submit"] = () => "ok";
+  });
+
+  it.each(listScreens)("%s: 다른 카드의 재시도로 상태를 알 수 없게 되면 열어 둔 팝업을 닫고 제출하지 않는다", async (_, element) => {
+    handlers["GET /projects/8/submit"] = fail(httpError(500));
+    await render(element());
+
+    const refreshed = deferred();
+    handlers["GET /projects/7/submit"] = () => refreshed.promise;
+    await click("다시 시도");
+    await click("과제 제출하기");
+    await type('[role="dialog"] textarea', "제출 본문");
+    await act(async () => refreshed.reject(httpError(500)));
+    await flush();
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(buttons("제출")).toHaveLength(0);
+
+    // 상태가 복원돼도 닫힌 팝업이 저절로 다시 열리면 안 됩니다.
+    handlers["GET /projects/7/submit"] = () => ({ submitted: false });
+    await click("다시 시도");
+    expect(buttons("과제 제출하기").length).toBeGreaterThan(0);
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(bodies("POST", "/projects/7/submit")).toHaveLength(0);
+  });
+
+  it("제출을 누른 뒤 기존 파일을 준비하는 사이 상태를 알 수 없게 돼도 제출하지 않는다", async () => {
+    handlers["GET /projects/7/submit"] = () => ({
+      submitted: true,
+      status: "REJECTED",
+      files: [{ fileId: 1, originalFileName: "old.txt", fileUrl: "/old.txt" }],
+    });
+    handlers["GET /projects/8/submit"] = fail(httpError(500));
+    const existingFile = deferred();
+    vi.stubGlobal("fetch", () => existingFile.promise);
+    await render(listScreens[0][1]());
+
+    const refreshed = deferred();
+    handlers["GET /projects/7/submit"] = () => refreshed.promise;
+    await click("다시 시도");
+    await click("과제 수정하기");
+    await click("수정 제출");
+    await act(async () => refreshed.reject(httpError(500)));
+    await flush();
+    await act(async () => existingFile.resolve({ ok: true, blob: async () => new Blob(["x"]) }));
+    await flush();
+
+    expect(text()).toContain("상태 확인 실패");
+    expect(bodies("PUT", "/projects/7/submit")).toHaveLength(0);
+  });
+
+  it.each(listScreens)("%s: 재조회가 끝나도 내용이 그대로인 과제의 작성 중인 제출 본문을 유지한다", async (_, element) => {
+    handlers["GET /projects/8/submit"] = fail(httpError(500));
+    await render(element());
+
+    const refreshed = deferred();
+    handlers["GET /projects/8/submit"] = () => refreshed.promise;
+    await click("다시 시도");
+    await click("과제 제출하기");
+    await type('[role="dialog"] textarea', "작성 중");
+    await act(async () => refreshed.resolve({ submitted: true, status: "PENDING" }));
+    await flush();
+
+    expect(text()).toContain("제출함");
+    expect(document.body.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe("작성 중");
+  });
+
+  it.each(listScreens)("%s: 두 취소가 모두 성공하고 겹친 재조회가 모두 실패해도 둘 다 취소 상태를 유지한다", async (_, element) => {
+    vi.stubGlobal("confirm", () => true);
+    const pending = { submitted: true, status: "PENDING" };
+    handlers["GET /projects/7/submit"] = () => pending;
+    handlers["GET /projects/8/submit"] = () => pending;
+    await render(element());
+    const listProjects = handlers["GET /projects"];
+
+    const first = deferred();
+    handlers["GET /projects"] = () => first.promise;
+    await click("제출 취소하기");
+    const second = deferred();
+    handlers["GET /projects"] = () => second.promise;
+    await click("제출 취소하기");
+    await act(async () => second.reject(httpError(500)));
+    await act(async () => first.reject(httpError(500)));
+    await flush();
+
+    expect(text()).toContain(CANCEL_REFRESH_ERROR);
+    expect(text()).not.toContain("제출함");
+    expect(buttons("제출 취소하기")).toHaveLength(0);
+    expect(bodies("DELETE", "/projects/7/submit")).toHaveLength(1);
+    expect(bodies("DELETE", "/projects/8/submit")).toHaveLength(1);
+
+    // 한 과제만 확인되면 확인되지 않은 과제의 완료 상태와 안내는 남아야 합니다.
+    handlers["GET /projects"] = listProjects;
+    handlers["GET /projects/7/submit"] = () => ({ submitted: false });
+    handlers["GET /projects/8/submit"] = fail(httpError(500));
+    await click("다시 시도");
+    expect(text()).toContain(CANCEL_REFRESH_ERROR);
+    expect(text()).not.toContain("상태 확인 실패");
+
+    handlers["GET /projects/8/submit"] = () => ({ submitted: false });
+    await click("다시 시도");
+    expect(text()).not.toContain(CANCEL_REFRESH_ERROR);
+  });
+});
+
+describe("요청이 끝나기 전에 다른 글로 이동할 때", () => {
+  it.each([
+    ["취소", "DELETE /projects/7/submit", "제출 취소하기"],
+    ["취소 후 재조회", "GET /projects/7", "제출 취소하기"],
+  ])("과제 A의 늦은 %s 결과가 과제 B 화면을 덮지 않는다", async (_, key, label) => {
+    vi.stubGlobal("confirm", () => true);
+    const detail = handlers["GET /projects/7"](undefined) as object;
+    handlers["GET /projects/8"] = () => ({ ...detail, projectId: 8, title: "과제 둘" });
+    handlers["GET /projects/8/submit"] = () => ({ submitted: true, status: "APPROVED" });
+    handlers["GET /projects/7/submit"] = () => ({ submitted: true, status: "PENDING" });
+    await render(createElement(AssignmentDetailSection, { partId: "all", assignmentId: 7 }));
+
+    const late = deferred();
+    handlers[key] = () => late.promise;
+    await click(label);
+    await render(createElement(AssignmentDetailSection, { partId: "all", assignmentId: 8 }));
+    request.mockClear();
+    await act(async () => late.resolve(key.startsWith("GET") ? detail : "ok"));
+    await flush();
+
+    expect(document.body.querySelector("h2")?.textContent).toBe("과제 둘");
+    expect(text()).toContain("평가 완료");
+    expect(text()).not.toContain(CANCEL_REFRESH_ERROR);
+    expect(bodies("GET", "/projects/7")).toHaveLength(0);
+  });
+
+  it("질문 A의 늦은 이미지 재업로드가 질문 B를 덮지 않고, 다음 답변은 B에 새로 등록된다", async () => {
+    const detail = handlers["GET /community/qna/5"](undefined) as { qna: object };
+    handlers["GET /community/qna/6"] = () => ({ ...detail, qna: { ...detail.qna, qnaId: 6, title: "질문 둘" } });
+    handlers["POST /community/qna/6/answer"] = () => ({ result: "ok", answerId: 10, qnaId: 6 });
+    handlers["POST /community/qna/5/files"] = fail(httpError(500));
+    await render(createElement(QnaDetailSection, { partId: "all", qnaId: 5 }));
+    await type("textarea", "A 답변");
+    await attach('input[type="file"]', ["a.png"]);
+    await click("등록하기");
+
+    const late = deferred();
+    handlers["POST /community/qna/5/files"] = () => late.promise;
+    await click("이미지 다시 업로드");
+    await render(createElement(QnaDetailSection, { partId: "all", qnaId: 6 }));
+    await act(async () => late.resolve({ uploadedCount: 1 }));
+    await flush();
+
+    expect(document.body.querySelector("h2")?.textContent).toBe("질문 둘");
+    expect(document.body.querySelector("textarea")?.value).toBe("");
+    await type("textarea", "B 답변");
+    await click("등록하기");
+    expect(bodies("POST", "/community/qna/6/answer")).toEqual([{ content: "B 답변" }]);
+    expect(bodies("POST", "/community/qna/5/answer")).toHaveLength(1);
+  });
+
+  it("공지 A의 늦은 댓글 등록이 공지 B 화면을 덮지 않는다", async () => {
+    const detail = handlers["GET /notice/3"](undefined) as { notice: object };
+    handlers["GET /notice/4"] = () => ({ ...detail, notice: { ...detail.notice, noticeId: 4, title: "공지 둘" } });
+    const late = deferred();
+    handlers["POST /notice/3/comments"] = () => late.promise;
+    await render(createElement(NoticeDetailSection, { partId: "all", noticeId: 3 }));
+    await type("textarea", "A 댓글");
+    await click("등록하기");
+    await render(createElement(NoticeDetailSection, { partId: "all", noticeId: 4 }));
+    await act(async () => late.resolve({}));
+    await flush();
+
+    expect(document.body.querySelector("h2")?.textContent).toBe("공지 둘");
+  });
+});
+
 describe("답변 이미지 전체 실패", () => {
   it("본문 없이 이미지만 있던 답변도 실패한 이미지를 모두 제거하면 추가 등록 없이 마무리한다", async () => {
     handlers["POST /community/qna/5/files"] = fail(httpError(500));
@@ -423,8 +681,63 @@ describe("답변 이미지 전체 실패", () => {
   });
 });
 
+describe("등록 중 작성창 잠금과 응답 방어", () => {
+  /** 댓글과 답변 작성창의 등록 요청, 재조회 요청, 화면입니다. */
+  const forms = [
+    ["댓글", "POST /notice/3/comments", "GET /notice/3", () => createElement(NoticeDetailSection, { partId: "all", noticeId: 3 })],
+    ["답변", "POST /community/qna/5/answer", "GET /community/qna/5", () => createElement(QnaDetailSection, { partId: "all", qnaId: 5 })],
+  ] as const;
+
+  it.each(forms)("%s을 등록하는 동안 본문과 첨부를 바꿀 수 없고, 실패하면 다시 편집할 수 있다", async (_, key, _refresh, element) => {
+    const pending = deferred();
+    handlers[key] = () => pending.promise;
+    await render(element());
+    await type("textarea", "보낸 문구");
+    await attach('input[type="file"]', ["a.png"]);
+    await click("등록하기");
+
+    /** 등록 중 잠가야 하는 입력들의 현재 잠금 여부를 반환합니다. */
+    const locks = () => [
+      document.body.querySelector("textarea")!.readOnly,
+      document.body.querySelector<HTMLInputElement>('input[type="file"]')!.disabled,
+      document.body.querySelector<HTMLButtonElement>('[aria-label="첨부 이미지 삭제"]')!.disabled,
+    ];
+    expect(locks()).toEqual([true, true, true]);
+
+    await act(async () => pending.reject(httpError(500)));
+    await flush();
+    expect(locks()).toEqual([false, false, false]);
+    expect(document.body.querySelector("textarea")!.value).toBe("보낸 문구");
+  });
+
+  it.each(forms)("%s 등록 후 빈 본문으로 재조회돼도 등록 실패로 오인해 다시 등록하지 않는다", async (name, key, refresh, element) => {
+    await render(element());
+    await type("textarea", "등록할 문구");
+    handlers[refresh] = () => "";
+    await click("등록하기");
+
+    expect(text()).toContain(`${name}은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.`);
+    await click("등록하기");
+    const [method, url] = key.split(" ");
+    expect(bodies(method, url)).toHaveLength(1);
+  });
+
+  it("서버가 저장한 파일이 0개라고 응답하면 업로드 실패로 처리한다", async () => {
+    handlers["POST /community/qna/5/files"] = () => ({ result: "ok", qnaId: 5, uploadedCount: 0 });
+    await render(forms[1][3]());
+    await type("textarea", "답변");
+    await attach('input[type="file"]', ["a.png"]);
+    await click("등록하기");
+    expect(text()).toContain(IMAGE_ERROR);
+  });
+});
+
 describe("질문 등록", () => {
-  /** 등록할 수 있는 상태까지 작성합니다. */
+  /**
+   * 등록할 수 있는 상태까지 질문을 작성합니다.
+   *
+   * @param fileNames 첨부할 파일 이름
+   */
   async function writeQuestion(fileNames: string[]) {
     await render(createElement(QnaWriteSection, { partId: "all" }));
     await act(async () => document.body.querySelector<HTMLButtonElement>('[aria-label="질문 트랙 선택"]')!.click());
@@ -478,6 +791,33 @@ describe("질문 등록", () => {
     ]);
     expect(bodies("POST", "/community/qna")).toHaveLength(1);
     expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("등록하는 동안 제목·본문·첨부·편집 도구를 잠그고, 등록에 실패하면 다시 편집할 수 있다", async () => {
+    const pending = deferred();
+    handlers["POST /community/qna"] = () => pending.promise;
+    await writeQuestion(["a.pdf"]);
+    /** 등록 중 잠가야 하는 입력과 버튼들의 현재 잠금 여부를 중복 없이 반환합니다. */
+    const locks = () => [
+      ...new Set([
+        document.body.querySelector<HTMLInputElement>('input[placeholder="제목을 입력하세요."]')!.readOnly,
+        document.body.querySelector("[contenteditable]")!.getAttribute("contenteditable") === "false",
+        ...[
+          ...document.body.querySelectorAll<HTMLInputElement>('input[type="file"], input[type="checkbox"], input[type="color"]'),
+          ...document.body.querySelectorAll<HTMLButtonElement>('button[title], [aria-label="질문 트랙 선택"]'),
+          ...[...document.body.querySelectorAll("button")].filter((button) => button.textContent?.includes("a.pdf")),
+        ].map((control) => control.disabled),
+      ]),
+    ];
+    expect(locks()).toEqual([false]);
+
+    await click("등록 하기");
+    expect(locks()).toEqual([true]);
+
+    await act(async () => pending.reject(httpError(500)));
+    await flush();
+    expect(locks()).toEqual([false]);
+    expect(document.body.querySelector("[contenteditable]")?.textContent).toBe("질문 본문");
   });
 
   it("전체 첨부가 실패하면 원인을 함께 안내하고 등록된 질문으로 이동할 수 있다", async () => {
