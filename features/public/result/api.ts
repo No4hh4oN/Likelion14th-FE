@@ -1,4 +1,8 @@
 import axios from "axios";
+import {
+  isTokenRefreshUnavailableError,
+  TOKEN_REFRESH_UNAVAILABLE_MESSAGE,
+} from "@/lib/authSession";
 import { apiClient } from "@/lib/axios";
 import { isValidKstDateTime } from "./dateTime";
 import type {
@@ -144,6 +148,7 @@ const getErrorMessage = (value: unknown): string | null => {
  * Axios 에러를 면접 예약 화면에서 사용할 수 있는 형태로 정규화합니다.
  * 409는 메시지 내용과 무관하게 선착순 마감으로 봅니다. 본인의 기존 예약과 충돌한 경우는
  * 호출자가 대시보드를 재조회해 먼저 걸러야 합니다.
+ * 세션 만료는 401, 토큰 갱신 일시 장애는 재시도 안내 메시지를 담은 UNKNOWN으로 구분합니다.
  *
  * @param error 예약 요청 중 발생한 예외
  * @returns 상태 코드와 메시지가 정리된 예약 에러 정보
@@ -152,18 +157,20 @@ export const getInterviewReservationErrorInfo = (
   error: unknown,
 ): InterviewReservationErrorInfo => {
   if (!axios.isAxiosError(error)) {
-    return {
-      // 토큰 재발급까지 실패하면 공통 인터셉터가 Axios 에러 대신 이 에러를 던집니다.
-      code:
-        error instanceof Error && error.message === "UNAUTHORIZED"
-          ? "UNAUTHORIZED"
-          : "UNKNOWN",
-      status: null,
-      message: null,
-    };
+    return { code: "UNKNOWN", status: null, message: null };
   }
 
   const status = error.response?.status ?? null;
+
+  // 응답이 예약 API가 아니라 토큰 갱신 API의 것이므로 상태 코드로 예약 결과를 판정하지 않습니다.
+  if (isTokenRefreshUnavailableError(error)) {
+    return {
+      code: "UNKNOWN",
+      status,
+      message: TOKEN_REFRESH_UNAVAILABLE_MESSAGE,
+    };
+  }
+
   const message = getErrorMessage(error.response?.data);
   const normalizedMessage = message?.toLowerCase() ?? "";
 
