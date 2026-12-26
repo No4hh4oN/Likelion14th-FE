@@ -10,6 +10,7 @@ import {
   buildCommonSpaceViewerDisplayName,
   DEFAULT_COMMON_SPACE_PROFILE_IMAGE_SRC,
 } from "../author";
+import { getSubmitErrorMessage, isRefreshError } from "../qna/submitError";
 import type {
   CommonSpaceNoticeCommentCreateRequest,
   CommonSpaceNoticeCommentImage,
@@ -52,6 +53,14 @@ const DEFAULT_NOTICE_COMMENT_VIEWER_INFO: NoticeCommentViewerInfo = {
  * 댓글 입력창이 자동으로 늘어날 최대 높이다.
  */
 const NOTICE_COMMENT_TEXTAREA_MAX_HEIGHT = 220;
+
+/**
+ * 댓글을 등록하지 못했을 때의 안내 문구다.
+ */
+const NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES = {
+  forbidden: "댓글 작성 권한이 없습니다.",
+  fallback: "댓글 등록에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+};
 
 /**
  * 마이페이지 프로필 응답을 댓글 작성자 표시용 데이터로 변환한다.
@@ -142,6 +151,11 @@ export default function NoticeCommentsSection(
    * 첨부할 수 없어 제외한 이미지의 안내 문구다.
    */
   const [fileErrorMessage, setFileErrorMessage] = useState("");
+
+  /**
+   * 댓글 등록에 실패한 이유를 알리는 안내 문구다.
+   */
+  const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
   /**
    * 댓글 제출 진행 여부다.
@@ -278,7 +292,22 @@ export default function NoticeCommentsSection(
   }
 
   /**
-   * 댓글 등록을 처리한다.
+   * 등록이 끝난 댓글의 본문과 첨부 이미지를 작성창에서 비운다.
+   */
+  function resetDraft() {
+    clearDraftImages(draftImages);
+    setDraftContent("");
+    setDraftImages([]);
+    setFileErrorMessage("");
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  /**
+   * 댓글을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 본문과 이미지를 유지한다.
+   * 등록 후 재조회만 실패하면 같은 댓글을 다시 등록하지 않도록 작성창을 비운다.
    */
   async function handleSubmitComment() {
     if (
@@ -290,6 +319,7 @@ export default function NoticeCommentsSection(
     }
 
     setIsSubmitting(true);
+    setSubmitErrorMessage("");
 
     try {
       await onSubmitComment({
@@ -297,13 +327,14 @@ export default function NoticeCommentsSection(
         files: draftImages.map((image) => image.file),
       });
 
-      clearDraftImages(draftImages);
-      setDraftContent("");
-      setDraftImages([]);
-      setFileErrorMessage("");
-
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
+      resetDraft();
+    } catch (error) {
+      if (isRefreshError(error)) {
+        resetDraft();
+      } else {
+        setSubmitErrorMessage(
+          getSubmitErrorMessage(error, NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES),
+        );
       }
     } finally {
       setIsSubmitting(false);
@@ -413,6 +444,15 @@ export default function NoticeCommentsSection(
               className="mt-3 break-words text-[14px] text-[#ff9ea8]"
             >
               {fileErrorMessage}
+            </p>
+          ) : null}
+
+          {submitErrorMessage ? (
+            <p
+              role="alert"
+              className="mt-3 break-words text-[14px] text-[#ff9ea8]"
+            >
+              {submitErrorMessage}
             </p>
           ) : null}
 

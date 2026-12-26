@@ -75,6 +75,21 @@ export type CommonSpaceAssignmentMySubmissionApiResponse = {
 };
 
 /**
+ * 내 제출 조회의 결과다. 제출하지 않은 상태와 조회에 실패한 상태를 구분한다.
+ */
+export type CommonSpaceAssignmentSubmissionLookup =
+  | {
+      /** 서버가 제출 여부를 정상적으로 알려 준 상태 */
+      status: "loaded";
+      /** 내 제출 정보. 제출하지 않았으면 null이거나 미제출 응답이다. */
+      submission: CommonSpaceAssignmentMySubmissionApiResponse | null;
+    }
+  | {
+      /** 서버 오류, 네트워크 실패, 권한 오류 등으로 제출 여부를 알 수 없는 상태 */
+      status: "failed";
+    };
+
+/**
  * 과제 제출/재제출 요청 본문에 담을 JSON 데이터다.
  */
 export type CommonSpaceAssignmentSubmissionRequestBody = {

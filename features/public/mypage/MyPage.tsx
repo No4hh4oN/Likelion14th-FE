@@ -212,10 +212,24 @@ export default function MyPage() {
     }
   };
 
+  /**
+   * 정보 수정 화면에서 바꾼 프로필 사진을 회원 정보에 반영해 복귀한 화면에 이전 사진이 남지 않게 합니다.
+   *
+   * @param profileImageUrl 서버에 저장된 새 프로필 사진 주소
+   */
+  const handleProfileImageChange = (profileImageUrl: string) => {
+    setUser((prev) => prev && { ...prev, profileImageUrl });
+  };
+
+  /** 선택한 메뉴에 해당하는 영역을 반환합니다. */
   const renderCurrentSection = () => {
     if (currentSection === "edit") {
       return (
-        <EditSection user={user} onBack={() => setCurrentSection("profile")} />
+        <EditSection
+          user={user}
+          onBack={() => setCurrentSection("profile")}
+          onProfileImageChange={handleProfileImageChange}
+        />
       );
     }
 

@@ -5,6 +5,7 @@ import {
   toCommonSpaceQnaDetailItem,
   toCommonSpaceQnaListResult,
 } from "./adapter";
+import { QnaFileUploadError, uploadQnaFilesOneByOne } from "./fileUpload";
 import type {
   CommonSpaceQnaAnswerApiResponse,
   CommonSpaceQnaAnswerCreateRequest,
@@ -127,31 +128,73 @@ export async function uploadCommonSpaceQnaFiles(
 }
 
 /**
- * 공통 공간 질문 답변 작성과 파일 업로드를 한 번에 수행한다.
+ * 답변 등록 요청 데이터다. 첨부만 실패한 답변을 이어서 처리할 때는 이미 등록된 답변을 함께 전달한다.
+ */
+export type CommonSpaceQnaAnswerSubmission =
+  CommonSpaceQnaAnswerMutationRequest & {
+    /** 이미 등록된 답변. 있으면 답변을 새로 만들지 않고 파일만 업로드한다. */
+    registeredAnswer?: CommonSpaceQnaAnswerMutationResult;
+  };
+
+/**
+ * 공통 공간 질문 답변을 작성한 뒤 첨부파일을 업로드한다.
+ *
+ * @param qnaId 답변할 질문의 식별자
+ * @param payload 답변 본문과 첨부파일
+ * @returns 등록된 답변
+ * @throws {QnaFileUploadError} 답변은 등록됐지만 일부 또는 전체 파일을 올리지 못한 경우
  */
 export async function submitCommonSpaceQnaAnswer(
   qnaId: number,
-  payload: CommonSpaceQnaAnswerMutationRequest,
-) {
-  const answerResponse = await createCommonSpaceQnaAnswer(qnaId, {
-    content: payload.content,
-  });
+  payload: CommonSpaceQnaAnswerSubmission,
+): Promise<CommonSpaceQnaAnswerMutationResult> {
+  const answer =
+    payload.registeredAnswer ??
+    (await createCommonSpaceQnaAnswer(qnaId, { content: payload.content }));
+  const registeredAnswer: CommonSpaceQnaAnswerMutationResult = {
+    result: answer.result,
+    answerId: answer.answerId,
+    qnaId: answer.qnaId,
+    createdAt: answer.createdAt,
+    updatedAt: answer.updatedAt,
+  };
+  const uploadResult = await uploadQnaFilesOneByOne(payload.files, (file) =>
+    uploadCommonSpaceQnaFiles(qnaId, [file], registeredAnswer.answerId),
+  );
 
-  if (payload.files.length > 0) {
-    await uploadCommonSpaceQnaFiles(qnaId, payload.files, answerResponse.answerId);
+  if (uploadResult.failedFiles.length > 0) {
+    throw new QnaFileUploadError(qnaId, uploadResult, registeredAnswer);
   }
 
-  return {
-    result: answerResponse.result,
-    answerId: answerResponse.answerId,
-    qnaId: answerResponse.qnaId,
-    createdAt: answerResponse.createdAt,
-    updatedAt: answerResponse.updatedAt,
-  } satisfies CommonSpaceQnaAnswerMutationResult;
+  return registeredAnswer;
 }
 
 /**
- * 공통 공간 질문 작성과 파일 업로드를 한 번에 수행한다.
+ * 이미 등록된 질문에 첨부파일을 업로드한다. 질문은 새로 만들지 않으므로 실패한 파일의 재시도에도 사용한다.
+ *
+ * @param qnaId 등록된 질문의 식별자
+ * @param files 업로드할 파일
+ * @throws {QnaFileUploadError} 일부 또는 전체 파일을 올리지 못한 경우
+ */
+export async function uploadCommonSpaceQnaQuestionFiles(
+  qnaId: number,
+  files: File[],
+): Promise<void> {
+  const uploadResult = await uploadQnaFilesOneByOne(files, (file) =>
+    uploadCommonSpaceQnaFiles(qnaId, [file]),
+  );
+
+  if (uploadResult.failedFiles.length > 0) {
+    throw new QnaFileUploadError(qnaId, uploadResult);
+  }
+}
+
+/**
+ * 공통 공간 질문을 작성한 뒤 첨부파일을 업로드한다.
+ *
+ * @param payload 질문 내용과 첨부파일
+ * @returns 등록된 질문
+ * @throws {QnaFileUploadError} 질문은 등록됐지만 일부 또는 전체 파일을 올리지 못한 경우
  */
 export async function submitCommonSpaceQnaQuestion(
   payload: CommonSpaceQnaQuestionMutationRequest,
@@ -163,9 +206,7 @@ export async function submitCommonSpaceQnaQuestion(
     part: mapQuestionPartIdToQnaApiPart(payload.questionPartId),
   });
 
-  if (payload.files.length > 0) {
-    await uploadCommonSpaceQnaFiles(createResponse.qnaId, payload.files);
-  }
+  await uploadCommonSpaceQnaQuestionFiles(createResponse.qnaId, payload.files);
 
   return {
     result: createResponse.result,

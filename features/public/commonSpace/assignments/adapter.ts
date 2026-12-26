@@ -13,8 +13,21 @@ import type {
   CommonSpaceAssignmentProjectListApiItem,
   CommonSpaceAssignmentSubmittedFile,
   CommonSpaceAssignmentSubmissionApiStatus,
+  CommonSpaceAssignmentSubmissionLookup,
+  CommonSpaceAssignmentSubmissionRequest,
 } from "./types";
 import { getCachedAssignmentSubmissionFiles } from "./submissionFileName";
+
+/**
+ * 내 제출 조회에 실패한 과제의 상태 라벨이다.
+ */
+export const ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL = "상태 확인 실패";
+
+/**
+ * 내 제출 조회에 실패했을 때 미제출 안내 대신 표시하는 문구다.
+ */
+export const ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE =
+  "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
 const commonSpacePartIdToAssignmentTrack: Partial<
   Record<CommonSpacePartId, CommonSpaceAssignmentApiTrack>
@@ -224,20 +237,26 @@ export function toAssignmentReviewState(
 }
 
 /**
- * 목록 API 응답과 내 제출 응답을 카드용 과제 아이템으로 변환한다.
+ * 목록 API 응답과 내 제출 조회 결과를 카드용 과제 아이템으로 변환한다.
+ * 제출 조회에 실패한 과제는 마감 여부와 관계없이 `unknown`으로 두고 제출·수정·취소를 모두 막는다.
+ *
+ * @param project 목록 API의 과제 항목
+ * @param lookup 해당 과제의 내 제출 조회 결과
+ * @param now 마감 여부를 판단할 기준 시각
+ * @returns 과제 카드에 표시할 아이템
  */
 export function toCommonSpaceAssignmentListItem(
   project: CommonSpaceAssignmentProjectListApiItem,
-  submission?: CommonSpaceAssignmentMySubmissionApiResponse | null,
+  lookup: CommonSpaceAssignmentSubmissionLookup,
   now: Date = new Date(),
 ): CommonSpaceAssignmentListItem {
+  const submission = lookup.status === "loaded" ? lookup.submission : null;
   const submissionStatus = resolveAssignmentSubmissionApiStatus(submission);
   const isDeadlinePassed = isAssignmentDeadlinePassed(project.deadline, now);
-  const submissionState = toAssignmentSubmissionState(
-    submission,
-    project.deadline,
-    now,
-  );
+  const submissionState =
+    lookup.status === "failed"
+      ? "unknown"
+      : toAssignmentSubmissionState(submission, project.deadline, now);
   const reviewState = toAssignmentReviewState(submission);
   const submissionFiles = toCommonSpaceAssignmentSubmittedFiles(
     project.id,
@@ -258,7 +277,9 @@ export function toCommonSpaceAssignmentListItem(
         ? "아직 과제를 제출하지 않았습니다."
         : submissionState === "closed"
           ? "제출 기간이 종료되었습니다."
-          : undefined,
+          : submissionState === "unknown"
+            ? ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE
+            : undefined,
     submissionId: submission?.submissionId,
     submissionContent: submission?.content,
     submissionFiles,
@@ -268,6 +289,54 @@ export function toCommonSpaceAssignmentListItem(
       (submissionStatus === "PENDING" || submissionStatus === "REJECTED"),
     canCancelSubmission: submissionStatus === "PENDING",
   };
+}
+
+/**
+ * 제출 요청은 성공했지만 최신 제출 정보를 받지 못한 과제에 임시로 표시할 아이템을 만든다.
+ * 이미 제출한 과제에 제출 버튼이 다시 나타나 중복 제출되지 않도록 제출 완료로 표시하고,
+ * 서버의 파일 정보가 필요한 수정·취소는 재조회할 때까지 막는다.
+ *
+ * @param assignment 제출하기 전의 과제 아이템
+ * @param payload 서버가 접수한 제출 내용
+ * @returns 평가 대기 상태로 바꾼 과제 아이템
+ */
+export function toSubmittedAssignmentItem(
+  assignment: CommonSpaceAssignmentListItem,
+  payload: CommonSpaceAssignmentSubmissionRequest,
+): CommonSpaceAssignmentListItem {
+  return {
+    ...assignment,
+    submissionState: "submitted",
+    reviewState: "pending",
+    bodyMessage: undefined,
+    submissionContent: payload.request.content,
+    submissionFiles: payload.files.map((file) => ({ name: file.name })),
+    reviewContent: undefined,
+    canResubmit: false,
+    canCancelSubmission: false,
+  };
+}
+
+/**
+ * 재조회한 목록에서 내용이 그대로인 과제는 이전 객체를 유지한다.
+ * 다른 과제의 상태를 다시 확인하는 동안 열어 둔 제출 팝업의 작성 내용이 초기화되지 않게 한다.
+ *
+ * @param previousItems 화면에 표시 중인 과제 목록
+ * @param nextItems 새로 조회한 과제 목록
+ * @returns 새 목록과 내용·순서가 같고, 바뀌지 않은 항목은 이전 객체를 재사용한 목록
+ */
+export function reuseUnchangedAssignmentItems(
+  previousItems: CommonSpaceAssignmentListItem[],
+  nextItems: CommonSpaceAssignmentListItem[],
+) {
+  return nextItems.map((nextItem) => {
+    const previousItem = previousItems.find((item) => item.id === nextItem.id);
+
+    return previousItem &&
+      JSON.stringify(previousItem) === JSON.stringify(nextItem)
+      ? previousItem
+      : nextItem;
+  });
 }
 
 /**
@@ -284,11 +353,16 @@ export function toCommonSpaceAssignmentAttachment(
 }
 
 /**
- * 과제 상세 API 응답과 제출 응답을 화면용 상세 데이터로 변환한다.
+ * 과제 상세 API 응답과 내 제출 조회 결과를 화면용 상세 데이터로 변환한다.
+ *
+ * @param detail 상세 API의 과제 응답
+ * @param lookup 해당 과제의 내 제출 조회 결과
+ * @param now 마감 여부를 판단할 기준 시각
+ * @returns 과제 상세 화면에 표시할 데이터
  */
 export function toCommonSpaceAssignmentDetailItem(
   detail: CommonSpaceAssignmentDetailApiResponse,
-  submission?: CommonSpaceAssignmentMySubmissionApiResponse | null,
+  lookup: CommonSpaceAssignmentSubmissionLookup,
   now: Date = new Date(),
 ): CommonSpaceAssignmentDetailItem {
   const authorView = toCommonSpaceAuthorView(detail.author, {
@@ -304,7 +378,7 @@ export function toCommonSpaceAssignmentDetailItem(
       deadline: detail.endDate,
       status: detail.status,
     },
-    submission,
+    lookup,
     now,
   );
 

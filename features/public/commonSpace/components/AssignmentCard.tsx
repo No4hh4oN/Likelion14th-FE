@@ -3,17 +3,30 @@
 import { useState } from "react";
 import clsx from "clsx";
 import type { AssignmentItem } from "../types";
+import {
+  ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL,
+  ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE,
+} from "../assignments/adapter";
 import type { CommonSpaceAssignmentSubmissionRequest } from "../assignments/types";
 import AssignmentReviewBadge from "./AssignmentReviewBadge";
 import AssignmentSubmitDialog from "./AssignmentSubmitDialog";
 
+/**
+ * AssignmentCard 컴포넌트가 받을 props다.
+ */
 type AssignmentCardProps = {
+  /** 카드에 표시할 과제 */
   assignment: AssignmentItem;
+  /** 카드를 눌러 상세로 이동할 때 실행할 핸들러 */
   onClick?: () => void;
+  /** 과제를 제출하거나 수정 제출할 때 실행할 핸들러 */
   onSubmit?: (
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) => Promise<void> | void;
+  /** 제출을 취소할 때 실행할 핸들러 */
   onCancelSubmission?: () => Promise<void> | void;
+  /** 제출 상태를 다시 조회하는 핸들러. 없으면 조회 실패 안내만 표시하고 다시 시도 버튼은 숨긴다. */
+  onRetrySubmissionStatus?: () => Promise<void>;
 };
 
 type FileIconProps = {
@@ -47,29 +60,48 @@ function FileIcon({ className }: FileIconProps) {
   );
 }
 
+/**
+ * 제출 상태를 카드 상단의 라벨로 변환한다. 조회에 실패한 상태는 미제출과 구분한다.
+ *
+ * @param submissionState 과제 제출 상태
+ * @returns 카드에 표시할 상태 라벨
+ */
 function getAssignmentStatusLabel(
   submissionState: AssignmentItem["submissionState"],
 ) {
+  if (submissionState === "unknown") {
+    return ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL;
+  }
+
   return submissionState === "submitted" || submissionState === "rejected"
     ? "제출함"
     : "미제출";
 }
 
+/**
+ * 과제 한 건의 제출 상태와 평가를 표시하고 제출·수정·취소를 받는 카드를 렌더링한다.
+ * 제출 상태를 확인하지 못한 과제는 중복 제출을 막기 위해 제출 버튼 없이 재조회만 제공한다.
+ */
 export default function AssignmentCard({
   assignment,
   onClick,
   onSubmit,
   onCancelSubmission,
+  onRetrySubmissionStatus,
 }: AssignmentCardProps) {
   const [isReviewOpen, setIsReviewOpen] = useState(
     assignment.defaultReviewOpen ?? false,
   );
   const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
   const [isCancellingSubmission, setIsCancellingSubmission] = useState(false);
+  /** 제출 상태를 다시 조회하는 중인지 여부다. */
+  const [isRetryingStatus, setIsRetryingStatus] = useState(false);
 
   const hasSubmission =
     assignment.submissionState === "submitted" ||
     assignment.submissionState === "rejected";
+  /** 내 제출 조회에 실패해 제출 여부를 알 수 없는지 여부다. */
+  const isUnknownSubmission = assignment.submissionState === "unknown";
   const isClosedAssignment = assignment.submissionState === "closed";
   const isUnsubmittedCard =
     assignment.submissionState === "notSubmitted" || isClosedAssignment;
@@ -121,6 +153,27 @@ export default function AssignmentCard({
     payload: CommonSpaceAssignmentSubmissionRequest,
   ) {
     return onSubmit?.(payload);
+  }
+
+  /**
+   * 제출 상태를 다시 조회한다. 카드의 상세 이동이 함께 실행되지 않게 막는다.
+   *
+   * @param event 다시 시도 버튼 클릭 이벤트
+   */
+  async function handleRetryStatus(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+
+    if (!onRetrySubmissionStatus || isRetryingStatus) {
+      return;
+    }
+
+    setIsRetryingStatus(true);
+
+    try {
+      await onRetrySubmissionStatus();
+    } finally {
+      setIsRetryingStatus(false);
+    }
   }
 
   async function handleCancelSubmission(
@@ -182,14 +235,29 @@ export default function AssignmentCard({
             {assignment.deadline}
           </span>
           <span
-            className={`rounded-full border-2 px-3 py-1.5 text-[14px] font-normal text-white-1 sm:px-3.5 sm:py-2 sm:text-[16px] lg:text-[20px] ${isUnsubmittedCard ? "bg-red-1 border-[#BA191C]" : "bg-main-1 border-main-2"}`}
+            className={`rounded-full border-2 px-3 py-1.5 text-[14px] font-normal text-white-1 sm:px-3.5 sm:py-2 sm:text-[16px] lg:text-[20px] ${isUnsubmittedCard ? "bg-red-1 border-[#BA191C]" : isUnknownSubmission ? "bg-gray-5 border-gray-6" : "bg-main-1 border-main-2"}`}
           >
             {isClosedAssignment ? "미제출" : submissionStatusLabel}
           </span>
         </div>
       </div>
 
-      {!hasSubmission ? (
+      {isUnknownSubmission ? (
+        <div className="bg-white-1 px-4 py-8 text-center text-[18px] font-medium text-gray-5 sm:px-6 sm:py-10 sm:text-[20px] lg:py-12 lg:text-[24px]">
+          <p role="alert">{ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE}</p>
+
+          {onRetrySubmissionStatus ? (
+            <button
+              type="button"
+              onClick={handleRetryStatus}
+              disabled={isRetryingStatus}
+              className="mt-6 cursor-pointer rounded-[12px] bg-main-1 px-6 py-3 text-[16px] font-bold text-white-1 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              다시 시도
+            </button>
+          ) : null}
+        </div>
+      ) : !hasSubmission ? (
         <div className="bg-white-1 px-4 py-8 text-center text-[18px] font-medium text-gray-5 sm:px-6 sm:py-10 sm:text-[20px] lg:py-12 lg:text-[24px]">
           {isClosedAssignment
             ? "아직 과제를 제출하지 않았습니다."

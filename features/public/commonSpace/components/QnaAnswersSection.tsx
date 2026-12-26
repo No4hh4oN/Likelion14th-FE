@@ -5,10 +5,13 @@ import Image from "next/image";
 import { useEffect, useId, useRef, useState } from "react";
 import { IMAGE_UPLOAD_RULE, validateUploadFiles } from "@/lib/uploadValidation";
 import DetailAttachmentList from "./DetailAttachmentList";
+import type { CommonSpaceQnaAnswerSubmission } from "../qna/api";
+import { QnaFileUploadError } from "../qna/fileUpload";
+import { getSubmitErrorMessage, isRefreshError } from "../qna/submitError";
 import type {
   CommonSpaceQnaAnswerImage,
   CommonSpaceQnaAnswerItem,
-  CommonSpaceQnaAnswerMutationRequest,
+  CommonSpaceQnaAnswerMutationResult,
 } from "../qna/types";
 
 type QnaAnswersSectionProps = {
@@ -20,7 +23,7 @@ type QnaAnswersSectionProps = {
   canWriteAnswer?: boolean;
   /** 답변 등록 시 실행할 비동기 핸들러 */
   onSubmitAnswer?: (
-    payload: CommonSpaceQnaAnswerMutationRequest,
+    payload: CommonSpaceQnaAnswerSubmission,
   ) => Promise<void> | void;
   /** 작성 폼 상단에 표시할 작성자명 */
   writerName?: string;
@@ -49,6 +52,21 @@ type QnaDraftImageItem = {
  * 답변 입력창이 자동으로 늘어날 최대 높이다.
  */
 const QNA_ANSWER_TEXTAREA_MAX_HEIGHT = 220;
+
+/**
+ * 답변을 등록하지 못했을 때의 안내 문구다.
+ */
+const QNA_ANSWER_SUBMIT_ERROR_MESSAGES = {
+  forbidden: "답변 작성 권한이 없습니다.",
+  fallback: "답변 등록에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
+/**
+ * 답변은 등록됐지만 첨부 이미지를 올리지 못했을 때의 안내 문구다.
+ */
+const QNA_ANSWER_UPLOAD_ERROR_MESSAGES = {
+  fallback: "첨부파일 업로드에 실패했습니다.",
+};
 
 /**
  * 답변 이미지 확대 모달을 렌더링한다.
@@ -115,6 +133,18 @@ export default function QnaAnswersSection({
    * 첨부할 수 없어 제외한 이미지의 안내 문구다.
    */
   const [fileErrorMessage, setFileErrorMessage] = useState("");
+
+  /**
+   * 답변이나 첨부 이미지 등록에 실패한 이유를 알리는 안내 문구다.
+   */
+  const [submitErrorMessage, setSubmitErrorMessage] = useState("");
+
+  /**
+   * 본문은 등록됐지만 이미지를 모두 올리지 못한 답변이다.
+   * 값이 있으면 답변을 다시 만들지 않고 남은 이미지만 이 답변에 업로드한다.
+   */
+  const [registeredAnswer, setRegisteredAnswer] =
+    useState<CommonSpaceQnaAnswerMutationResult>();
 
   /**
    * 답변 제출 처리 중 여부다.
@@ -197,7 +227,23 @@ export default function QnaAnswersSection({
   }
 
   /**
-   * 답변 등록을 처리한다.
+   * 등록이 끝난 답변의 본문과 첨부 이미지를 작성창에서 비운다.
+   */
+  function resetDraft() {
+    setDraftContent("");
+    setDraftImages([]);
+    setFileErrorMessage("");
+    setRegisteredAnswer(undefined);
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  /**
+   * 답변을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 본문과 이미지를 유지한다.
+   * 이미지만 실패하면 실패한 이미지만 남겨 다음 등록에서 답변이 중복 생성되지 않게 하고,
+   * 등록 후 재조회만 실패하면 작성창을 비운다.
    */
   async function handleSubmitAnswer() {
     if ((draftContent.trim() === "" && draftImages.length === 0) || isSubmitting) {
@@ -205,6 +251,7 @@ export default function QnaAnswersSection({
     }
 
     setIsSubmitting(true);
+    setSubmitErrorMessage("");
 
     try {
       await onSubmitAnswer?.({
@@ -214,14 +261,25 @@ export default function QnaAnswersSection({
         authorDescription: writerDescription,
         profileImageSrc: writerProfileImageSrc,
         profileImageAlt: writerProfileImageAlt,
+        registeredAnswer,
       });
 
-      setDraftContent("");
-      setDraftImages([]);
-      setFileErrorMessage("");
-
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
+      resetDraft();
+    } catch (error) {
+      if (error instanceof QnaFileUploadError) {
+        setRegisteredAnswer(error.registeredAnswer);
+        setDraftImages((prev) =>
+          prev.filter((image) => error.failedFiles.includes(image.file)),
+        );
+        setSubmitErrorMessage(
+          getSubmitErrorMessage(error.reason, QNA_ANSWER_UPLOAD_ERROR_MESSAGES),
+        );
+      } else if (isRefreshError(error)) {
+        resetDraft();
+      } else {
+        setSubmitErrorMessage(
+          getSubmitErrorMessage(error, QNA_ANSWER_SUBMIT_ERROR_MESSAGES),
+        );
       }
     } finally {
       setIsSubmitting(false);
@@ -298,6 +356,7 @@ export default function QnaAnswersSection({
             ref={draftTextareaRef}
             value={draftContent}
             onChange={handleDraftContentChange}
+            readOnly={registeredAnswer !== undefined}
             placeholder="답변 내용을 입력하세요."
             rows={1}
             className="mt-4 h-auto w-full resize-none bg-transparent text-[15px] leading-[1.27] text-white-1 placeholder:text-gray-5 focus:outline-none"
@@ -334,6 +393,15 @@ export default function QnaAnswersSection({
               className="mt-3 break-words text-[14px] text-[#ff9ea8]"
             >
               {fileErrorMessage}
+            </p>
+          ) : null}
+
+          {submitErrorMessage ? (
+            <p
+              role="alert"
+              className="mt-3 break-words text-[14px] text-[#ff9ea8]"
+            >
+              {submitErrorMessage}
             </p>
           ) : null}
 

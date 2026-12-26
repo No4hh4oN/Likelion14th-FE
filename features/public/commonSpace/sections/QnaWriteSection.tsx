@@ -16,7 +16,10 @@ import {
   extractCommonSpaceQnaTextContent,
   normalizeCommonSpaceQnaHtml,
 } from "../qna/html";
+import { uploadCommonSpaceQnaQuestionFiles } from "../qna/api";
+import { QnaFileUploadError } from "../qna/fileUpload";
 import { commonSpaceQnaApiDataSource } from "../qna/source";
+import { getSubmitErrorMessage } from "../qna/submitError";
 import type {
   CommonSpaceQnaQuestionMutationRequest,
   CommonSpaceQnaQuestionPartId,
@@ -43,6 +46,18 @@ type QnaDraftFileItem = {
   id: string;
   /** 원본 파일 */
   file: File;
+};
+
+/**
+ * 질문은 등록됐지만 첨부파일을 모두 올리지 못한 상태다.
+ */
+type QnaUploadFailure = {
+  /** 이미 등록된 질문 식별자 */
+  qnaId: number;
+  /** 지금까지 업로드에 성공한 파일 수 */
+  uploadedCount: number;
+  /** 시간 초과나 서버 사유처럼 추가로 안내할 실패 원인. 없으면 빈 문자열 */
+  reasonMessage: string;
 };
 
 type QnaWriteToolbarButtonProps = {
@@ -109,6 +124,26 @@ const QNA_WRITE_TITLE_PLACEHOLDER = "제목을 입력하세요.";
  * 본문 입력 placeholder다.
  */
 const QNA_WRITE_CONTENT_PLACEHOLDER = "내용을 입력하세요.";
+
+/**
+ * 질문을 등록하지 못했을 때의 안내 문구다.
+ */
+const QNA_WRITE_SUBMIT_ERROR_MESSAGES = {
+  forbidden: "질문 작성 권한이 없습니다.",
+  fallback: "질문 등록에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
+/**
+ * 질문은 등록됐지만 일부 첨부파일만 올라갔을 때의 안내 문구다.
+ */
+const QNA_WRITE_PARTIAL_UPLOAD_ERROR_MESSAGE =
+  "질문은 등록되었으나 일부 첨부파일 업로드에 실패했습니다. 실패한 파일만 다시 업로드하거나 등록된 질문으로 이동할 수 있습니다.";
+
+/**
+ * 질문은 등록됐지만 첨부파일이 하나도 올라가지 않았을 때의 안내 문구다.
+ */
+const QNA_WRITE_UPLOAD_ERROR_MESSAGE =
+  "질문은 등록되었으나 첨부파일 업로드에 실패했습니다. 첨부파일만 다시 업로드하거나 등록된 질문으로 이동할 수 있습니다.";
 
 /**
  * 프로필 API 응답을 작성 화면용 사용자 정보로 변환한다.
@@ -255,6 +290,8 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
   const colorInputRef = useRef<HTMLInputElement | null>(null);
   const editorSelectionRef = useRef<Range | null>(null);
   const questionPartDropdownRef = useRef<HTMLDivElement | null>(null);
+  /** 화면을 떠난 뒤 끝난 등록이나 업로드가 상세 화면으로 이동시키지 않도록 확인하는 값이다. */
+  const isMountedRef = useRef(false);
   /**
    * 현재 사용자 정보다.
    */
@@ -301,6 +338,19 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
   const [fileErrorMessage, setFileErrorMessage] = useState("");
 
   /**
+   * 질문을 등록하지 못한 이유를 알리는 안내 문구다.
+   */
+  const [submitErrorMessage, setSubmitErrorMessage] = useState("");
+
+  /**
+   * 등록된 질문에 올리지 못한 첨부파일이 남은 상태다.
+   * 값이 있으면 질문을 다시 만들지 않고 첨부 재업로드와 상세 이동만 허용한다.
+   */
+  const [uploadFailure, setUploadFailure] = useState<QnaUploadFailure | null>(
+    null,
+  );
+
+  /**
    * 등록 처리 중 여부다.
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -309,6 +359,14 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
    * 현재 선택된 글자 색상이다.
    */
   const [selectedTextColor, setSelectedTextColor] = useState("#FF3E3E");
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -391,8 +449,9 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
       questionPartId !== "" &&
       title.trim() !== "" &&
       !isContentEmpty &&
-      !isSubmitting,
-    [isContentEmpty, isSubmitting, questionPartId, title],
+      !isSubmitting &&
+      !uploadFailure,
+    [isContentEmpty, isSubmitting, questionPartId, title, uploadFailure],
   );
 
   /**
@@ -506,7 +565,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
    * 툴바 버튼에서 사용할 편집 명령을 실행한다.
    */
   function runEditorCommand(command: string, value?: string) {
-    if (!editorRef.current) {
+    if (!editorRef.current || uploadFailure) {
       return;
     }
 
@@ -548,7 +607,61 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
   }
 
   /**
-   * 질문 등록을 처리한다.
+   * 등록된 질문의 상세 화면으로 이동한다.
+   *
+   * @param qnaId 등록된 질문의 식별자
+   */
+  function moveToQuestion(qnaId: number) {
+    router.push(buildCommonSpaceQnaDetailHref(partId, qnaId));
+  }
+
+  /**
+   * 첨부 업로드 실패를 화면에 반영한다. 이미 올라간 파일은 목록에서 빼고 실패한 파일만 남긴다.
+   *
+   * @param error 등록된 질문과 실패한 파일을 담은 오류
+   */
+  function applyUploadFailure(error: QnaFileUploadError) {
+    setDraftFiles((prev) =>
+      prev.filter((item) => error.failedFiles.includes(item.file)),
+    );
+    setUploadFailure((prev) => ({
+      qnaId: error.qnaId,
+      uploadedCount: (prev?.uploadedCount ?? 0) + error.uploadedCount,
+      reasonMessage: getSubmitErrorMessage(error.reason, { fallback: "" }),
+    }));
+  }
+
+  /**
+   * 질문은 다시 등록하지 않고 실패한 첨부파일만 업로드한다. 모두 성공하면 상세 화면으로 이동한다.
+   */
+  async function handleRetryUpload() {
+    if (!uploadFailure || isSubmitting || draftFiles.length === 0) {
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      await uploadCommonSpaceQnaQuestionFiles(
+        uploadFailure.qnaId,
+        draftFiles.map((item) => item.file),
+      );
+
+      if (isMountedRef.current) {
+        moveToQuestion(uploadFailure.qnaId);
+      }
+    } catch (error) {
+      if (error instanceof QnaFileUploadError) {
+        applyUploadFailure(error);
+      }
+
+      setIsSubmitting(false);
+    }
+  }
+
+  /**
+   * 질문을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 내용과 첨부파일을 유지한다.
+   * 성공하면 이동이 끝날 때까지 버튼을 비활성화해 같은 질문이 두 번 등록되지 않게 한다.
    */
   async function handleSubmitQuestion() {
     if (!canSubmit || questionPartId === "") {
@@ -562,6 +675,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
     }
 
     setIsSubmitting(true);
+    setSubmitErrorMessage("");
 
     try {
       const payload = {
@@ -577,8 +691,18 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
       } satisfies CommonSpaceQnaQuestionMutationRequest;
       const result = await commonSpaceQnaDataSource.createQuestion(payload);
 
-      router.push(buildCommonSpaceQnaDetailHref(partId, result.qnaId));
-    } finally {
+      if (isMountedRef.current) {
+        moveToQuestion(result.qnaId);
+      }
+    } catch (error) {
+      if (error instanceof QnaFileUploadError) {
+        applyUploadFailure(error);
+      } else {
+        setSubmitErrorMessage(
+          getSubmitErrorMessage(error, QNA_WRITE_SUBMIT_ERROR_MESSAGES),
+        );
+      }
+
       setIsSubmitting(false);
     }
   }
@@ -599,6 +723,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               type="checkbox"
               checked={isSecret}
               onChange={(event) => setIsSecret(event.target.checked)}
+              disabled={uploadFailure !== null}
               className="h-4 w-4 accent-main-1"
             />
             비밀글 등록
@@ -615,12 +740,58 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
         </div>
       </div>
 
+      {submitErrorMessage ? (
+        <p
+          role="alert"
+          className="mt-4 break-words text-right text-[14px] text-[#ff9ea8]"
+        >
+          {submitErrorMessage}
+        </p>
+      ) : null}
+
+      {uploadFailure ? (
+        <div
+          role="alert"
+          className="mt-6 rounded-[14px] border border-gray-5 bg-[#363841] px-6 py-6"
+        >
+          <p className="break-words text-[16px] leading-[1.6] text-white-1">
+            {uploadFailure.uploadedCount > 0
+              ? QNA_WRITE_PARTIAL_UPLOAD_ERROR_MESSAGE
+              : QNA_WRITE_UPLOAD_ERROR_MESSAGE}
+          </p>
+          {uploadFailure.reasonMessage ? (
+            <p className="mt-2 break-words text-[14px] text-[#ff9ea8]">
+              {uploadFailure.reasonMessage}
+            </p>
+          ) : null}
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleRetryUpload}
+              disabled={isSubmitting || draftFiles.length === 0}
+              className="cursor-pointer rounded-[10px] bg-main-1 px-6 py-3 text-[15px] font-semibold text-white-1 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              첨부파일 다시 업로드
+            </button>
+            <button
+              type="button"
+              onClick={() => moveToQuestion(uploadFailure.qnaId)}
+              disabled={isSubmitting}
+              className="cursor-pointer rounded-[10px] bg-[#4D5363] px-6 py-3 text-[15px] font-semibold text-white-1 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              등록된 질문 보기
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="mt-11 rounded-[20px] bg-[#363841] px-12 py-12">
         <div className="flex flex-wrap items-center justify-between gap-6 pb-7">
           <div ref={questionPartDropdownRef} className="relative w-[270px]">
             <button
               type="button"
               onClick={toggleQuestionPartDropdown}
+              disabled={uploadFailure !== null}
               className="flex h-[54px] w-full items-center justify-between border-b border-gray-4 text-left cursor-pointer"
               aria-haspopup="listbox"
               aria-expanded={isQuestionPartDropdownOpen}
@@ -722,6 +893,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               type="file"
               accept={IMAGE_UPLOAD_RULE.accept}
               multiple
+              disabled={uploadFailure !== null}
               onChange={handleFileChange}
               className="hidden"
             />
@@ -746,6 +918,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               id={fileInputId}
               type="file"
               multiple
+              disabled={uploadFailure !== null}
               onChange={handleFileChange}
               className="hidden"
             />
@@ -817,6 +990,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
                 key={item.id}
                 type="button"
                 onClick={() => handleRemoveDraftFile(item.id)}
+                disabled={isSubmitting}
                 className="inline-flex items-center gap-2 rounded-full bg-[#4D5363] px-4 py-2 text-[14px] text-white-1"
               >
                 <span className="max-w-[240px] truncate">{item.file.name}</span>
@@ -829,6 +1003,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
+          readOnly={uploadFailure !== null}
           placeholder={QNA_WRITE_TITLE_PLACEHOLDER}
           className="mt-8 h-20 w-full rounded-[10px] bg-gray-6 px-8 text-[28px] font-semibold text-white-1 placeholder:text-gray-5 focus:outline-none"
         />
@@ -847,7 +1022,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
 
           <div
             ref={editorRef}
-            contentEditable
+            contentEditable={uploadFailure === null}
             suppressContentEditableWarning
             onInput={handleEditorInput}
             onKeyUp={rememberEditorSelection}
