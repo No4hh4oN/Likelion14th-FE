@@ -1,5 +1,6 @@
 import axios from "axios";
 import { apiClient } from "@/lib/axios";
+import { isValidKstDateTime } from "./dateTime";
 import type {
   ApplicationForResultResponse,
   DashboardForResultResponse,
@@ -205,6 +206,7 @@ export const getInterviewReservationErrorInfo = (
 
 /**
  * 예약/슬롯 응답에서 공통으로 사용하는 예약 정보를 정규화합니다.
+ * 일시를 해석할 수 없는 항목은 화면 포맷 중 오류를 일으키므로 제외합니다.
  *
  * @param value 서버에서 내려준 예약 응답 원본
  * @returns 화면에서 사용하는 예약 정보, 해석 불가 시 null
@@ -231,6 +233,10 @@ const parseInterviewReservation = (value: unknown): InterviewReservation | null 
   const location = typeof record.location === "string" ? record.location : null;
 
   if (!slotId || !startAt || !endAt) {
+    return null;
+  }
+
+  if (!isValidKstDateTime(startAt) || !isValidKstDateTime(endAt)) {
     return null;
   }
 
@@ -314,6 +320,7 @@ const parseInterviewSlotsResponse = (value: unknown): InterviewSlotsResponse => 
     throw new Error("INVALID_INTERVIEW_SLOTS_RESPONSE");
   }
 
+  /** 해석할 수 없는 항목을 제외하고 시작 시각 순으로 정렬한 슬롯 목록입니다. */
   const slots = record.slots
     .map(parseInterviewSlot)
     .filter((slot): slot is InterviewSlot => slot !== null)

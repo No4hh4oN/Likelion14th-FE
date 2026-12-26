@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import clsx from "clsx";
+import { parseDateWithKstFallback } from "../dateTime";
 import { INTERVIEW_SLOT_NOTICES, isSelectableInterviewSlot } from "../status";
 import type {
   InterviewReservation,
@@ -31,11 +32,6 @@ type PassedSectionProps = {
 };
 
 /**
- * 서버 시간이 타임존 없이 내려오는 경우 KST로 보정하기 위한 패턴입니다.
- */
-const DATE_WITH_TZ_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
-
-/**
  * 면접 슬롯을 한국 시간 기준으로 화면에 표시하기 위한 포맷터입니다.
  */
 const KST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
@@ -57,19 +53,6 @@ const KST_DATE_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
   day: "numeric",
   weekday: "short",
 });
-
-/**
- * 타임존 정보가 없는 날짜 문자열을 KST로 간주해 Date 객체로 변환합니다.
- *
- * @param value 서버에서 내려준 날짜 문자열
- * @returns KST 기준으로 해석 가능한 Date 객체
- */
-const parseDateWithKstFallback = (value: string) => {
-  const normalized = DATE_WITH_TZ_PATTERN.test(value)
-    ? value
-    : `${value}+09:00`;
-  return new Date(normalized);
-};
 
 /**
  * Intl 포맷 결과에서 원하는 타입의 값을 꺼냅니다.
@@ -465,9 +448,12 @@ export default function PassedSection({
       (slot) =>
         slot.slotId === manualSelectedSlotId && isSelectableInterviewSlot(slot),
     ) ?? null;
+  /** 시간 버튼에 선택 표시할 슬롯 ID입니다. 확정된 예약이 있으면 예약 슬롯을 우선합니다. */
   const selectedSlotId = reservation?.slotId ?? selectedSlot?.slotId ?? null;
+  /** 직접 고른 슬롯이 있고 예약 가능한 상태여서 확인 모달을 열 수 있는지 여부입니다. */
   const canRequestReserve =
     selectedSlot !== null && canSelect && !reservation;
+  /** 일정을 선택할 수 없는 이유를 알리는 문구입니다. 선택할 수 있으면 null입니다. */
   const slotNotice =
     slotViewState === "SELECTABLE"
       ? null
