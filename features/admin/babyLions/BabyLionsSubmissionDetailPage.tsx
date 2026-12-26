@@ -8,7 +8,7 @@ import { evaluateSubmission, getSubmissionDetail } from "./api";
 import { getRejectReasonError, getSubmissionStatusLabel } from "./projectForm";
 import type { SubmissionDetail, SubmissionFile } from "./types";
 import { formatDateTime } from "./utils";
-import { normalizeAdminAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 
 type BabyLionsSubmissionDetailPageProps = {
   submissionId: number;
@@ -162,7 +162,7 @@ export default function BabyLionsSubmissionDetailPage({
                       {submissionFiles.map((file, index) => (
                         <li key={`${file.fileId ?? file.fileUrl}-${index}`}>
                           <a
-                            href={normalizeAdminAssetUrl(file.fileUrl)}
+                            href={normalizeAssetUrl(file.fileUrl)}
                             download
                             target="_blank"
                             rel="noreferrer"

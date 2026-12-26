@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { canAccessAdmin } from "@/features/admin/permissions";
 import { getMyInfo } from "@/features/public/api";
 import { getSessionKey, subscribeAuthChange } from "@/lib/axios";
+import { formatCalendarTrackLabel } from "@/lib/memberLabels";
 import { getCalendarEvents, getProjectList } from "../api";
 import {
   buildCalendarCells,
@@ -97,21 +98,6 @@ function isCalendarTrack(
     value === "PM_DESIGN" ||
     value === "COMMON"
   );
-}
-
-/**
- * 트랙 enum 값을 화면 표시용 라벨로 변환합니다.
- */
-function getTrackLabel(track: CalendarTrackFilter | string): string {
-  if (track === "ALL") {
-    return "전체 일정";
-  }
-
-  if (track === "COMMON") {
-    return "공통 일정";
-  }
-
-  return track;
 }
 
 /**
@@ -481,7 +467,9 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     [displayMonth, homeworkDateKeys, scheduleDateKeys, todayDateKey],
   );
 
+  /** 오늘 진행 중인 일정과 오늘 마감인 과제를 시각순으로 합친 목록입니다. */
   const todayEvents = useMemo<TodayEventItem[]>(() => {
+    /** 시작일과 종료일 사이에 오늘이 포함된 일정이며, 부제에 트랙 문구와 기간을 표시합니다. */
     const todayScheduleItems = scheduleItems
       .filter(
         (item) =>
@@ -492,7 +480,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
         id: `schedule-${item.id}`,
         type: "SCHEDULE" as const,
         title: item.title,
-        subtitle: `${getTrackLabel(item.track)} · ${formatDateTimeRangeLabel(
+        subtitle: `${formatCalendarTrackLabel(item.track)} · ${formatDateTimeRangeLabel(
           item.startAt,
           item.endAt,
         )}`,
@@ -564,7 +552,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
               </label>
             ) : (
               <p className="text-[12px] text-white/55">
-                {getTrackLabel(calendarTrackFilter)}
+                {formatCalendarTrackLabel(calendarTrackFilter)}
               </p>
             )}
           </div>
@@ -830,7 +818,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
                                 eventItem.track,
                               )}`}
                             >
-                              {getTrackLabel(eventItem.track)}
+                              {formatCalendarTrackLabel(eventItem.track)}
                             </span>
                           </div>
                           <p className="mt-1 truncate font-semibold text-white">

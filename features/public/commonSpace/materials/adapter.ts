@@ -1,6 +1,6 @@
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
-import { normalizeCommonSpaceAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 import {
   isCommonSpaceNoticeNew,
   toCommonSpaceNoticeCommentItem,
@@ -100,7 +100,8 @@ export function buildCommonSpaceMaterialListParams(
 export function toCommonSpaceMaterialListItem(
   item: CommonSpaceMaterialSummaryApiItem,
 ): CommonSpaceMaterialListItem {
-  const normalizedThumbnailSrc = normalizeCommonSpaceAssetUrl(
+  /** 정리한 썸네일 주소다. 썸네일이 없으면 undefined이며 대체 텍스트도 만들지 않는다. */
+  const normalizedThumbnailSrc = normalizeAssetUrl(
     item.thumbnailImageUrl,
   );
 
@@ -145,7 +146,7 @@ export function toCommonSpaceMaterialAttachment(
   return {
     id: file.fileId,
     name: file.originalFileName,
-    url: normalizeCommonSpaceAssetUrl(file.fileUrl) ?? file.fileUrl,
+    url: normalizeAssetUrl(file.fileUrl) ?? file.fileUrl,
   };
 }
 

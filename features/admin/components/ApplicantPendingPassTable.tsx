@@ -1,12 +1,5 @@
+import { formatPartLabel } from "@/lib/memberLabels";
 import type { AdminDocumentPendingPassListResponse } from "../type";
-
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "FRONTEND";
-  if (value === "BACKEND") return "BACKEND";
-  if (value === "AI_ML") return "AI / ML";
-  if (value === "PM_DESIGN") return "PM / DESIGN";
-  return value;
-}
 
 type ApplicantPendingPassTableProps = {
   result: AdminDocumentPendingPassListResponse;
@@ -17,6 +10,9 @@ type ApplicantPendingPassTableProps = {
   onSelectApplication?: (applicationId: number) => void;
 };
 
+/**
+ * 서류 예비 합격자 목록 표입니다. 상세 패널이 열려 폭이 좁으면 compact로 일부 열을 숨깁니다.
+ */
 export default function ApplicantPendingPassTable({
   result,
   isLoading,
@@ -68,7 +64,7 @@ export default function ApplicantPendingPassTable({
               >
                 {!compact && <td>{result.page.page * result.page.size + index + 1}</td>}
                 <td>{item.applicationId}</td>
-                <td>{formatPart(item.applyPart)}</td>
+                <td>{formatPartLabel(item.applyPart, "spaced")}</td>
                 <td>
                   {typeof item.docAvgScore === "number"
                     ? item.docAvgScore.toFixed(1)

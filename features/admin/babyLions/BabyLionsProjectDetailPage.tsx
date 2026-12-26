@@ -30,7 +30,7 @@ import {
   PROJECT_TRACK_OPTIONS,
   toLocalDateTimeInputValue,
 } from "./utils";
-import { normalizeAdminAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 
 type BabyLionsProjectDetailPageProps = {
   projectId: number;
@@ -342,7 +342,7 @@ export default function BabyLionsProjectDetailPage({
                   {detail.files.map((file) => (
                     <li key={file.fileId}>
                       <a
-                        href={normalizeAdminAssetUrl(file.fileUrl)}
+                        href={normalizeAssetUrl(file.fileUrl)}
                         target="_blank"
                         rel="noreferrer"
                         className="hover:text-main-1"

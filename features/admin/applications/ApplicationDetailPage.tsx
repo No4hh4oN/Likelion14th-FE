@@ -1,6 +1,7 @@
 "use client";
 
 import { getMyInfo } from "@/features/public/api";
+import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -50,22 +51,6 @@ const DEFAULT_DOCUMENT_QUESTION_MAX_SCORE = 30;
 
 const getDocumentQuestionMaxScore = (index: number) =>
   DOCUMENT_QUESTION_MAX_SCORES[index] ?? DEFAULT_DOCUMENT_QUESTION_MAX_SCORE;
-
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "FRONTEND";
-  if (value === "BACKEND") return "BACKEND";
-  if (value === "AI_ML") return "AI/ML";
-  if (value === "PM_DESIGN") return "PM/DESIGN";
-  return value;
-}
-
-function formatEnrollment(value: string) {
-  const upper = value.toUpperCase();
-  if (upper === "ENROLLED") return "재학";
-  if (upper === "LEAVE") return "휴학";
-  if (upper === "GRADUATED") return "졸업";
-  return value;
-}
 
 function formatDateTime(value: string) {
   const date = new Date(value);
@@ -400,12 +385,13 @@ function ApplicationDetailContent({
     }
   };
 
+  /** 단독 페이지와 목록 옆 상세 패널이 함께 쓰는 지원서 본문입니다. */
   const detailBody = (
     <div
       className={`${embedded ? "" : "mt-6"} rounded-2xl bg-[#323640] p-6 lg:p-8 print:rounded-none print:bg-transparent print:p-0 print:text-black`}
     >
       <h2 className="text-[36px] font-bold lg:text-[44px]">
-        {formatPart(detail?.applyPart ?? "-")}
+        {formatPartLabel(detail?.applyPart ?? "-", "compact")}
       </h2>
 
       {detail && (
@@ -417,7 +403,7 @@ function ApplicationDetailContent({
             <dd>{detail.applicant.studentNoPrefix}학번</dd>
             <dt className="font-semibold text-gray-2">학적상태</dt>
             <dd>
-              {detail.applicant.grade}학년 {formatEnrollment(detail.applicant.enrollment)}
+              {detail.applicant.grade}학년 {formatEnrollmentLabel(detail.applicant.enrollment)}
             </dd>
             <dt className="font-semibold text-gray-2">지원일시</dt>
             <dd>{formatDateTime(detail.submittedAt)}</dd>

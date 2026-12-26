@@ -26,6 +26,7 @@ import {
   toKstDateParts,
   type DisplayMonth,
 } from "@/features/public/mypage/calendarUtils";
+import { formatCalendarTrackLabel } from "@/lib/memberLabels";
 
 /** 트랙 필터 드롭다운에 표시할 선택지입니다. */
 const TRACK_FILTER_OPTIONS: {
@@ -76,21 +77,6 @@ type CalendarListResult = {
   /** 조회에 실패했으면 null입니다. */
   rows: AdminCalendarEventSummary[] | null;
 };
-
-/**
- * 트랙 enum 값을 화면용 라벨로 바꿉니다.
- */
-function getTrackLabel(track: AdminCalendarTrackFilter | string): string {
-  if (track === "ALL") {
-    return "전체 일정";
-  }
-
-  if (track === "COMMON") {
-    return "공통 일정";
-  }
-
-  return track;
-}
 
 /**
  * 트랙 뱃지 스타일을 반환합니다.
@@ -651,7 +637,7 @@ export default function CalendarManageSection() {
                 {formatYearMonthLabel(displayMonth)} 일정 목록
               </h3>
               <p className="mt-1 text-xs text-gray-4">
-                {getTrackLabel(trackFilter)}
+                {formatCalendarTrackLabel(trackFilter)}
                 {visibleResult?.rows
                   ? ` · ${rows.length.toLocaleString("ko-KR")}건`
                   : null}
@@ -734,7 +720,7 @@ export default function CalendarManageSection() {
                             item.track,
                           )}`}
                         >
-                          {getTrackLabel(item.track)}
+                          {formatCalendarTrackLabel(item.track)}
                         </span>
                         <span className="text-xs text-gray-4">
                           {formatDateTimeRangeLabel(item.startAt, item.endAt)}

@@ -26,6 +26,9 @@ function getRoleChipClassName(role: UserRole) {
   return "border border-white/20 bg-white/10 text-white/80";
 }
 
+/**
+ * 게스트가 "내 활동" 탭을 열었을 때 보여 줄 안내 문구를 반환합니다.
+ */
 function getGuestActivityMessage() {
   return {
     title: "기본 계정 정보만 확인할 수 있습니다.",
@@ -33,27 +36,19 @@ function getGuestActivityMessage() {
   };
 }
 
-function getTaskTabMessage(role: UserRole) {
-  if (role === "운영진") {
-    return {
-      title: "운영진 전용 페이지 준비 중입니다.",
-      description: "운영 기능은 인증/권한 API 연동 이후 제공됩니다.",
-    };
-  }
-
-  if (role === "게스트") {
-    return {
-      title: "아기사자 권한이 없습니다.",
-      description: "아기사자만 열람 가능합니다.",
-    };
-  }
-
+/**
+ * 게스트가 아기사자 전용 탭(과제, 출결내역)을 열었을 때 보여 줄 안내 문구를 반환합니다.
+ */
+function getGuestRestrictedTabMessage() {
   return {
-    title: "과제 내역이 아직 없습니다.",
-    description: "과제를 제출하면 이 영역에서 확인할 수 있습니다.",
+    title: "아기사자 권한이 없습니다.",
+    description: "아기사자만 열람 가능합니다.",
   };
 }
 
+/**
+ * 마이페이지 첫 화면입니다. 회원 정보와 활동·과제·출결 탭을 보여 주며, 게스트에게는 탭 내용 대신 권한 안내를 표시합니다.
+ */
 export default function ProfileSection({
   user,
   onNavigate,
@@ -63,10 +58,11 @@ export default function ProfileSection({
   const [activeTab, setActiveTab] = useState<MyPageTab>("내 활동");
   const isGuest = user.role === "게스트";
   const shouldShowProtectedContent = !isGuest;
+  /** 게스트에게만 표시하는 안내 문구입니다. 아기사자와 운영진은 탭별 실제 내용을 봅니다. */
   const message =
     activeTab === "내 활동"
       ? getGuestActivityMessage()
-      : getTaskTabMessage(user.role);
+      : getGuestRestrictedTabMessage();
 
   return (
     <section className="min-h-screen bg-background px-4 text-white-1 lg:px-6">

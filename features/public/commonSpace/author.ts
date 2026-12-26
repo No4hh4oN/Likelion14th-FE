@@ -1,7 +1,7 @@
 /**
  * commonSpace 상세/댓글 응답에서 공통으로 사용하는 작성자 정보다.
  */
-import { normalizeCommonSpaceAssetUrl } from "./url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 
 export type CommonSpaceAuthorApiItem = {
   /** 작성자 식별자 */
@@ -152,7 +152,7 @@ export function toCommonSpaceAuthorView(
       options.fallbackDescription,
     ),
     profileImageSrc:
-      normalizeCommonSpaceAssetUrl(author?.profileImageUrl) ||
+      normalizeAssetUrl(author?.profileImageUrl) ||
       options.fallbackProfileImageSrc ||
       DEFAULT_COMMON_SPACE_PROFILE_IMAGE_SRC,
     profileImageAlt: authorName ? `${authorName} 프로필 사진` : undefined,

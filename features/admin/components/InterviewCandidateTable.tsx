@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import type {
   AdminInterviewCandidateListItem,
   AdminInterviewCandidateListResponse,
@@ -30,22 +31,6 @@ type SortableItem = AdminInterviewCandidateListItem & {
   rowNumber: number;
 };
 
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "FRONTEND";
-  if (value === "BACKEND") return "BACKEND";
-  if (value === "AI_ML") return "AI / ML";
-  if (value === "PM_DESIGN") return "PM / DESIGN";
-  return value;
-}
-
-function formatEnrollment(value: string) {
-  const upper = value?.toUpperCase?.() ?? "";
-  if (upper === "ENROLLED") return "재학";
-  if (upper === "LEAVE") return "휴학";
-  if (upper === "GRADUATED") return "졸업";
-  return value ?? "-";
-}
-
 function formatInterviewSlot(startAt?: string | null) {
   if (!startAt) return "-";
 
@@ -72,8 +57,14 @@ function formatInterviewSlot(startAt?: string | null) {
   );
 }
 
+/**
+ * 학년이 먼저, 같은 학년이면 화면의 재적 상태 문구가 비교되도록 정렬 문자열을 만듭니다.
+ *
+ * @param item 정렬할 면접 대상자
+ * @returns 두 자리 학년과 재적 상태 문구를 이은 비교용 문자열
+ */
 function getEnrollmentSortValue(item: AdminInterviewCandidateListItem) {
-  return `${String(item.grade).padStart(2, "0")}-${formatEnrollment(item.enrollment)}`;
+  return `${String(item.grade).padStart(2, "0")}-${formatEnrollmentLabel(item.enrollment)}`;
 }
 
 function compareNullable(
@@ -186,6 +177,9 @@ function SortableHeader({
   );
 }
 
+/**
+ * 면접 대상자 목록 표입니다. 열 제목을 누르면 현재 페이지 안에서 화면 문구 기준으로 정렬합니다.
+ */
 export default function InterviewCandidateTable({
   result,
   isLoading,
@@ -207,6 +201,7 @@ export default function InterviewCandidateTable({
     [result.items, result.page.page, result.page.size],
   );
 
+  /** 현재 페이지의 면접 대상자를 선택한 열과 방향으로 정렬한 목록입니다. 파트와 재적 상태는 화면 문구로 비교합니다. */
   const sortedItems = useMemo(() => {
     const nextItems = [...sortableItems];
 
@@ -237,8 +232,8 @@ export default function InterviewCandidateTable({
 
       if (sortKey === "applyPart") {
         return compareNullable(
-          formatPart(left.applyPart),
-          formatPart(right.applyPart),
+          formatPartLabel(left.applyPart, "spaced"),
+          formatPartLabel(right.applyPart, "spaced"),
           sortDirection,
         );
       }
@@ -395,11 +390,11 @@ export default function InterviewCandidateTable({
                 )}
                 <td className="whitespace-nowrap">{item.studentNoPrefix}</td>
                 <td className="whitespace-nowrap">
-                  {formatPart(item.applyPart)}
+                  {formatPartLabel(item.applyPart, "spaced")}
                 </td>
                 {!compact && (
                   <td className="whitespace-nowrap">
-                    {item.grade}학년 {formatEnrollment(item.enrollment)}
+                    {item.grade}학년 {formatEnrollmentLabel(item.enrollment)}
                   </td>
                 )}
                 <td className="whitespace-nowrap">
