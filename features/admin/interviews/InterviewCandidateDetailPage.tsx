@@ -416,9 +416,10 @@ function InterviewCandidateDetailContent({
       ? "mt-8 space-y-8"
       : "hidden print:block print:mt-8 print:space-y-8";
 
+  /** 단독 화면과 목록 안에서 함께 쓰는 상세 본문입니다. 인쇄할 때는 숨겨진 목록 버튼과의 간격을 없앱니다. */
   const detailBody = (
     <div
-      className={`${embedded ? "" : "mt-6"} rounded-2xl bg-[#323640] p-6 lg:p-8 print:rounded-none print:bg-transparent print:p-0 print:text-black`}
+      className={`${embedded ? "" : "mt-6 print:mt-0"} rounded-2xl bg-[#323640] p-6 lg:p-8 print:rounded-none print:bg-transparent print:p-0 print:text-black`}
     >
       {isLoading && <p className="text-sm text-gray-3">로딩 중입니다.</p>}
       {!isLoading && error && <p className="text-sm text-[#ff9ea8]">{error}</p>}
@@ -794,7 +795,7 @@ function InterviewCandidateDetailContent({
   }
 
   return (
-    <section className="bg-background px-4 py-10 text-white lg:px-8 lg:py-14 print:bg-white print:px-0 print:py-0 print:text-black">
+    <section className="bg-background px-4 pb-10 pt-24 text-white lg:px-8 lg:pb-14 lg:pt-28 print:bg-white print:px-0 print:py-0 print:text-black">
       <div className="mx-auto max-w-[1200px]">
         <div className="grid gap-4 lg:grid-cols-[220px_1fr] print:block">
           <div className="print:hidden">

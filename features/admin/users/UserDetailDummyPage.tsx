@@ -18,6 +18,11 @@ function Row({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+/**
+ * loginId에 해당하는 사용자의 상세 정보를 관리자에게 표시합니다.
+ *
+ * @param loginId 조회할 사용자의 로그인 ID
+ */
 export default function UserDetailDummyPage({ loginId }: UserDetailDummyPageProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -50,7 +55,7 @@ export default function UserDetailDummyPage({ loginId }: UserDetailDummyPageProp
   }, [loginId]);
 
   return (
-    <section className="bg-background px-4 py-10 text-white lg:px-8 lg:py-14">
+    <section className="bg-background px-4 pb-10 pt-24 text-white lg:px-8 lg:pb-14 lg:pt-28 print:py-0">
       <div className="mx-auto max-w-[900px]">
         <div className="flex items-center justify-between">
           <h1 className="text-[34px] font-bold tracking-[-0.02em]">User Detail</h1>
