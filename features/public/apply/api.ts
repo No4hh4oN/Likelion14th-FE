@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/axios";
+import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import type {
   ActiveRecruitmentResponse,
   ApplicationDetailResponse,
@@ -164,6 +164,7 @@ export async function uploadApplicationFile(
       headers: {
         "Content-Type": "multipart/form-data",
       },
+      timeout: UPLOAD_TIMEOUT_MS,
     },
   );
 

@@ -3,6 +3,7 @@
 
 import Image from "next/image";
 import { useEffect, useId, useRef, useState } from "react";
+import { IMAGE_UPLOAD_RULE, validateUploadFiles } from "@/lib/uploadValidation";
 import DetailAttachmentList from "./DetailAttachmentList";
 import type {
   CommonSpaceQnaAnswerImage,
@@ -111,6 +112,11 @@ export default function QnaAnswersSection({
   const [draftImages, setDraftImages] = useState<QnaDraftImageItem[]>([]);
 
   /**
+   * 첨부할 수 없어 제외한 이미지의 안내 문구다.
+   */
+  const [fileErrorMessage, setFileErrorMessage] = useState("");
+
+  /**
    * 답변 제출 처리 중 여부다.
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -157,7 +163,7 @@ export default function QnaAnswersSection({
   }, [draftContent]);
 
   /**
-   * 답변 이미지 파일 선택을 처리한다.
+   * 선택한 답변 이미지를 검증하고, 첨부할 수 있는 파일만 목록에 추가한다.
    */
   function handleImageChange(event: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = Array.from(event.target.files ?? []);
@@ -166,7 +172,13 @@ export default function QnaAnswersSection({
       return;
     }
 
-    const nextImages = selectedFiles.map((file, index) => ({
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      selectedFiles,
+      IMAGE_UPLOAD_RULE,
+    );
+    setFileErrorMessage(errorMessage);
+
+    const nextImages = acceptedFiles.map((file, index) => ({
       id: `${Date.now()}-${index}`,
       file,
       src: URL.createObjectURL(file),
@@ -206,6 +218,7 @@ export default function QnaAnswersSection({
 
       setDraftContent("");
       setDraftImages([]);
+      setFileErrorMessage("");
 
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -315,6 +328,15 @@ export default function QnaAnswersSection({
             </div>
           ) : null}
 
+          {fileErrorMessage ? (
+            <p
+              role="alert"
+              className="mt-3 break-words text-[14px] text-[#ff9ea8]"
+            >
+              {fileErrorMessage}
+            </p>
+          ) : null}
+
           <div className="flex items-end justify-between gap-4">
             <label
               htmlFor={fileInputId}
@@ -332,7 +354,7 @@ export default function QnaAnswersSection({
               id={fileInputId}
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={IMAGE_UPLOAD_RULE.accept}
               multiple
               onChange={handleImageChange}
               className="hidden"

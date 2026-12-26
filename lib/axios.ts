@@ -14,6 +14,11 @@ const ACCESS_TOKEN_KEY = "accessToken"
  * 다른 탭에서 바뀐 경우에도 발생합니다.
  */
 export const AUTH_CHANGED_EVENT = "auth-changed"
+/**
+ * 파일 업로드 요청의 제한 시간(ms)입니다. 대용량 파일이 일반 API의 10초 제한에 걸리지 않도록
+ * FormData를 보내는 모든 요청에 지정합니다.
+ */
+export const UPLOAD_TIMEOUT_MS = 120_000
 /** 로그아웃 요청의 응답을 기다리는 최대 시간(ms)입니다. */
 const LOGOUT_TIMEOUT_MS = 10000
 

@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/axios";
+import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import { normalizeUploadFileForMultipart } from "@/lib/uploadFile";
 import type {
   CommonSpaceAssignmentDetailApiResponse,
@@ -88,6 +88,7 @@ export async function submitCommonSpaceAssignment(
   const response = await apiClient.post<string>(
     `/projects/${projectId}/submit`,
     createCommonSpaceAssignmentSubmissionFormData(payload),
+    { timeout: UPLOAD_TIMEOUT_MS },
   );
 
   return {
@@ -105,6 +106,7 @@ export async function updateCommonSpaceAssignmentSubmission(
   const response = await apiClient.put<string>(
     `/projects/${projectId}/submit`,
     createCommonSpaceAssignmentSubmissionFormData(payload),
+    { timeout: UPLOAD_TIMEOUT_MS },
   );
 
   return {

@@ -16,7 +16,7 @@ import type {
     UploadProfileImageResponse,
     VerifyEmailCodeRequest,
 } from "@/features/public/type"
-import { apiClient, clearAccessToken, setAccessToken } from "@/lib/axios"
+import { apiClient, clearAccessToken, setAccessToken, UPLOAD_TIMEOUT_MS } from "@/lib/axios"
 
 export async function getMyInfo(): Promise<MeResponse> {
     const response = await apiClient.get<MeResponse>("/users/me")
@@ -130,7 +130,7 @@ export async function uploadProfileImage(profileImage: File): Promise<UploadProf
     const response = await apiClient.postForm<UploadProfileImageResponse>(
         "/auth/profile-image",
         { profileImage },
-        { timeout: 60000 },
+        { timeout: UPLOAD_TIMEOUT_MS },
     )
     return response.data
 }

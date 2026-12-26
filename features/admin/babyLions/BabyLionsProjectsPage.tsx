@@ -1,8 +1,14 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BabyLionsShell from "./BabyLionsShell";
+import {
+  DEFAULT_UPLOAD_RULE,
+  getUploadErrorMessage,
+  syncFileInput,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
 import { createProject, getProjects } from "./api";
 import {
   getProjectPeriodError,
@@ -50,6 +56,8 @@ export default function BabyLionsProjectsPage() {
   const [files, setFiles] = useState<File[]>([]);
   /** 비제어 입력인 파일 선택창의 표시값을 생성 성공 후 비우기 위한 참조입니다. */
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 첨부할 수 없어 제외한 파일의 안내입니다. 파일 입력 아래에 표시합니다. */
+  const [fileError, setFileError] = useState("");
   /** 생성 요청 전에 발견한 입력 오류입니다. 목록 조회 오류와 구분해 생성 버튼 옆에 표시합니다. */
   const [formError, setFormError] = useState("");
   const [isCreating, setIsCreating] = useState(false);
@@ -83,6 +91,21 @@ export default function BabyLionsProjectsPage() {
   }, [form]);
 
   /**
+   * 선택한 첨부파일을 검증하고, 첨부할 수 있는 파일만 폼과 파일 입력에 남깁니다.
+   *
+   * @param event 파일 입력 change 이벤트
+   */
+  const handleFilesChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      fileListToArray(event.target.files),
+      DEFAULT_UPLOAD_RULE,
+    );
+    if (errorMessage) syncFileInput(event.target, acceptedFiles);
+    setFiles(acceptedFiles);
+    setFileError(errorMessage);
+  };
+
+  /**
    * 새 과제를 생성합니다.
    * 기간이 올바르지 않으면 요청하지 않으며, 생성에 성공했을 때만 입력값과 선택 파일을 비웁니다.
    */
@@ -113,10 +136,11 @@ export default function BabyLionsProjectsPage() {
       setCreateMessage(message || "과제를 생성했습니다.");
       setForm(EMPTY_FORM);
       setFiles([]);
+      setFileError("");
       if (fileInputRef.current) fileInputRef.current.value = "";
       await loadProjects();
-    } catch {
-      setError("과제 생성에 실패했습니다.");
+    } catch (createError) {
+      setError(getUploadErrorMessage(createError, "과제 생성에 실패했습니다."));
     } finally {
       setIsCreating(false);
     }
@@ -196,9 +220,14 @@ export default function BabyLionsProjectsPage() {
             ref={fileInputRef}
             type="file"
             multiple
-            onChange={(event) => setFiles(fileListToArray(event.target.files))}
+            onChange={handleFilesChange}
             className="mt-1 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
           />
+          {fileError && (
+            <p role="alert" className="mt-2 break-words text-sm text-[#ff9ea8]">
+              {fileError}
+            </p>
+          )}
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button

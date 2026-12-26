@@ -6,6 +6,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getMyProfile } from "@/features/public/mypage/api";
 import type { MyPageUserApiResponse } from "@/features/public/mypage/types";
+import {
+  DEFAULT_UPLOAD_RULE,
+  IMAGE_UPLOAD_RULE,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
 import { buildCommonSpaceHref, buildCommonSpaceQnaDetailHref } from "../config";
 import {
   extractCommonSpaceQnaTextContent,
@@ -291,6 +296,11 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
   const [draftFiles, setDraftFiles] = useState<QnaDraftFileItem[]>([]);
 
   /**
+   * 첨부할 수 없어 제외한 파일의 안내 문구다.
+   */
+  const [fileErrorMessage, setFileErrorMessage] = useState("");
+
+  /**
    * 등록 처리 중 여부다.
    */
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -398,7 +408,8 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
     QNA_TRACK_OPTIONS.find((option) => option.value === questionPartId) ?? null;
 
   /**
-   * 파일 선택을 처리한다.
+   * 이미지·일반 첨부 입력에서 선택한 파일을 검증하고, 첨부할 수 있는 파일만 목록에 추가한다.
+   * 형식은 파일을 선택한 입력의 accept를 기준으로 검사한다.
    */
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = Array.from(event.target.files ?? []);
@@ -407,7 +418,13 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
       return;
     }
 
-    const nextFiles = selectedFiles.map((file, index) => ({
+    const { acceptedFiles, errorMessage } = validateUploadFiles(selectedFiles, {
+      ...DEFAULT_UPLOAD_RULE,
+      accept: event.target.accept,
+    });
+    setFileErrorMessage(errorMessage);
+
+    const nextFiles = acceptedFiles.map((file, index) => ({
       id: `${Date.now()}-${index}`,
       file,
     }));
@@ -703,7 +720,7 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
             <input
               id={imageInputId}
               type="file"
-              accept="image/*"
+              accept={IMAGE_UPLOAD_RULE.accept}
               multiple
               onChange={handleFileChange}
               className="hidden"
@@ -785,6 +802,12 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
             </QnaWriteToolbarButton>
           </div>
         </div>
+
+        {fileErrorMessage ? (
+          <p role="alert" className="mt-4 break-words text-[14px] text-[#ff9ea8]">
+            {fileErrorMessage}
+          </p>
+        ) : null}
 
         {draftFiles.length > 0 ? (
           <div className="mt-4 flex flex-wrap items-center gap-3">

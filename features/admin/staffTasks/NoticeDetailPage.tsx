@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DEFAULT_UPLOAD_RULE,
+  getUploadErrorMessage,
+  syncFileInput,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
 import {
   deleteAdminNotice,
   deleteAdminNoticeFile,
@@ -34,6 +40,11 @@ function formatDateTime(value: string): string {
   }).format(date);
 }
 
+/**
+ * 관리자가 공지 내용과 첨부파일을 수정하고, 공지를 삭제하거나 복구하는 화면입니다.
+ *
+ * @param noticeId 조회하고 수정할 공지 ID
+ */
 export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -53,6 +64,8 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
   >([]);
 
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  /** 첨부할 수 없어 제외한 파일의 안내입니다. 파일 입력 아래에 표시합니다. */
+  const [fileError, setFileError] = useState("");
 
   const load = useCallback(async () => {
     setIsLoading(true);
@@ -84,6 +97,22 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
     [content, title],
   );
 
+  /**
+   * 추가할 첨부파일을 검증하고, 첨부할 수 있는 파일만 상태와 파일 입력에 남깁니다.
+   *
+   * @param event 파일 입력 change 이벤트
+   */
+  const handleNewFilesChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      Array.from(event.target.files ?? []),
+      DEFAULT_UPLOAD_RULE,
+    );
+    if (errorMessage) syncFileInput(event.target, acceptedFiles);
+    setNewFiles(acceptedFiles);
+    setFileError(errorMessage);
+  };
+
+  /** 공지 내용과 새로 선택한 첨부파일을 함께 저장합니다. 실패하면 선택한 파일을 유지합니다. */
   const handleUpdate = async () => {
     if (!canSave || isSaving) return;
     setIsSaving(true);
@@ -103,9 +132,10 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
       );
       setMessage(response.result || "공지사항을 수정했습니다.");
       setNewFiles([]);
+      setFileError("");
       await load();
-    } catch {
-      setError("공지사항 수정에 실패했습니다.");
+    } catch (updateError) {
+      setError(getUploadErrorMessage(updateError, "공지사항 수정에 실패했습니다."));
     } finally {
       setIsSaving(false);
     }
@@ -143,6 +173,7 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
     }
   };
 
+  /** 선택한 첨부파일만 공지에 추가합니다. 실패하면 다시 시도할 수 있도록 선택한 파일을 유지합니다. */
   const handleUploadFiles = async () => {
     if (isSaving || newFiles.length === 0) return;
     setIsSaving(true);
@@ -152,9 +183,10 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
       const result = await uploadAdminNoticeFiles(noticeId, newFiles);
       setMessage(result || "첨부파일을 업로드했습니다.");
       setNewFiles([]);
+      setFileError("");
       await load();
-    } catch {
-      setError("첨부파일 업로드에 실패했습니다.");
+    } catch (uploadError) {
+      setError(getUploadErrorMessage(uploadError, "첨부파일 업로드에 실패했습니다."));
     } finally {
       setIsSaving(false);
     }
@@ -275,9 +307,14 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
             <input
               type="file"
               multiple
-              onChange={(event) => setNewFiles(Array.from(event.target.files ?? []))}
+              onChange={handleNewFilesChange}
               className="mt-3 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
             />
+            {fileError && (
+              <p role="alert" className="mt-2 break-words text-sm text-[#ff9ea8]">
+                {fileError}
+              </p>
+            )}
             <button
               type="button"
               onClick={handleUploadFiles}
