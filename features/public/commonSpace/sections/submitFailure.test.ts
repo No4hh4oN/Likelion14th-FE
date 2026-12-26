@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UPLOAD_TIMEOUT_MESSAGE } from "@/lib/uploadValidation";
 import AssignmentDetailSection from "./AssignmentDetailSection";
 import AssignmentSection from "./AssignmentSection";
+import HomeSection from "./HomeSection";
 import NoticeDetailSection from "./NoticeDetailSection";
 import QnaDetailSection from "./QnaDetailSection";
 import QnaWriteSection from "./QnaWriteSection";
@@ -35,6 +36,12 @@ const DETAIL_REFRESH_ERROR =
   "과제 제출은 완료되었으나 최신 제출 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
 const UNKNOWN_MESSAGE =
   "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+const CANCEL_REFRESH_ERROR =
+  "과제 제출 취소는 완료되었으나 최신 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+const PARTIAL_IMAGE_ERROR =
+  "답변은 등록되었으나 일부 첨부 이미지 업로드에 실패했습니다. 실패한 이미지만 다시 시도해 주세요.";
+const IMAGE_ERROR =
+  "답변은 등록되었으나 첨부 이미지 업로드에 실패했습니다. 이미지만 다시 시도해 주세요.";
 const PARTIAL_UPLOAD_ERROR =
   "질문은 등록되었으나 일부 첨부파일 업로드에 실패했습니다. 실패한 파일만 다시 업로드하거나 등록된 질문으로 이동할 수 있습니다.";
 const UPLOAD_ERROR =
@@ -169,6 +176,7 @@ beforeEach(() => {
     "GET /projects/7/submit": () => ({ submitted: false }),
     "POST /projects/7/submit": () => "ok",
     "PUT /projects/7/submit": () => "ok",
+    "DELETE /projects/7/submit": () => "ok",
     "GET /notice": () => ({ noticeList: [], totalPages: 1, totalElements: 0 }),
     "GET /notice/3": () => ({ notice, files: [], comments: [] }),
     "POST /notice/3/comments": () => ({}),
@@ -206,7 +214,10 @@ describe("내 과제 제출 상태 조회", () => {
     ["상세", () => createElement(AssignmentDetailSection, { partId: "all", assignmentId: 7 })],
   ] as const;
 
-  it.each(screens)("%s: 500이면 미제출 대신 확인 실패를 안내하고, 다시 시도하면 실제 상태를 복원한다", async (_, element) => {
+  it.each([
+    ...screens,
+    ["홈", () => createElement(HomeSection, { partId: "all" })],
+  ] as const)("%s: 500이면 미제출 대신 확인 실패를 안내하고, 다시 시도하면 실제 상태를 복원한다", async (_, element) => {
     handlers["GET /projects/7/submit"] = fail(httpError(500, undefined, "get"));
     await render(element());
 
@@ -277,6 +288,48 @@ describe("내 과제 제출 상태 조회", () => {
     expect(bodies("POST", "/projects/7/submit")).toHaveLength(1);
   });
 
+  it.each([
+    ["목록", "GET /projects", screens[0][1]],
+    ["목록의 내 제출", "GET /projects/7/submit", screens[0][1]],
+    ["상세", "GET /projects/7", screens[1][1]],
+    ["상세의 내 제출", "GET /projects/7/submit", screens[1][1]],
+  ] as const)("제출 취소 후 %s 재조회만 실패하면 취소 완료로 안내하고 다시 취소하지 않는다", async (_, key, element) => {
+    const alert = vi.fn();
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("alert", alert);
+    handlers["GET /projects/7/submit"] = () => ({ submitted: true, status: "PENDING" });
+    await render(element());
+
+    const respond = handlers[key];
+    handlers[key] = fail(httpError(500));
+    await click("제출 취소하기");
+    expect(text()).toContain(CANCEL_REFRESH_ERROR);
+    expect(alert).not.toHaveBeenCalled();
+    expect(text()).toContain("미제출");
+    expect(buttons("제출 취소하기")).toHaveLength(0);
+
+    handlers[key] = respond;
+    handlers["GET /projects/7/submit"] = () => ({ submitted: false });
+    await click("다시 시도");
+    expect(text()).not.toContain(CANCEL_REFRESH_ERROR);
+    expect(text()).toContain("미제출");
+    expect(bodies("DELETE", "/projects/7/submit")).toHaveLength(1);
+  });
+
+  it("제출 취소 자체가 실패하면 취소 실패로 안내하고 제출 상태를 유지한다", async () => {
+    const alert = vi.fn();
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("alert", alert);
+    handlers["GET /projects/7/submit"] = () => ({ submitted: true, status: "PENDING" });
+    handlers["DELETE /projects/7/submit"] = fail(httpError(500));
+    await render(screens[0][1]());
+    await click("제출 취소하기");
+
+    expect(alert).toHaveBeenCalledWith("과제 제출 취소에 실패했습니다. 다시 시도해 주세요.");
+    expect(text()).toContain("제출함");
+    expect(text()).not.toContain(CANCEL_REFRESH_ERROR);
+  });
+
   it("제출 자체가 실패하면 팝업과 작성 내용을 유지한다", async () => {
     handlers["POST /projects/7/submit"] = fail(httpError(500));
     await render(createElement(AssignmentSection, { partId: "all" }));
@@ -321,12 +374,13 @@ describe("댓글·답변 등록 실패", () => {
   it.each([
     ["댓글", "GET /notice/3", forms[0][2]],
     ["답변", "GET /community/qna/5", forms[1][2]],
-  ] as const)("%s 등록 후 재조회만 실패하면 등록 실패로 안내하지 않고 작성창을 비운다", async (name, key, element) => {
+  ] as const)("%s 등록 후 재조회만 실패하면 등록 완료를 안내하고 작성창을 비운다", async (name, key, element) => {
     await render(element());
     await type("textarea", "등록할 문구");
     handlers[key] = fail(httpError(500, undefined, "get"));
     await click("등록하기");
 
+    expect(text()).toContain(`${name}은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.`);
     expect(text()).not.toContain(`${name} 등록에 실패했습니다.`);
     expect(document.body.querySelector("textarea")?.value).toBe("");
   });
@@ -341,12 +395,31 @@ describe("댓글·답변 등록 실패", () => {
     await type("textarea", "답변 문구");
     await attach('input[type="file"]', ["a.png", "b.png"]);
     await click("등록하기");
+    expect(text()).toContain(PARTIAL_IMAGE_ERROR);
     expect(text()).toContain(UPLOAD_TIMEOUT_MESSAGE);
+    expect(document.body.querySelector("textarea")?.readOnly).toBe(true);
+    expect(buttons("등록하기")).toHaveLength(0);
 
-    await click("등록하기");
+    await click("이미지 다시 업로드");
     expect(bodies("POST", "/community/qna/5/answer")).toHaveLength(1);
     expect(uploadedNames("/community/qna/5/files")).toEqual([["a.png"], ["b.png"], ["b.png"]]);
     expect(document.body.querySelector("textarea")?.value).toBe("");
+  });
+});
+
+describe("답변 이미지 전체 실패", () => {
+  it("본문 없이 이미지만 있던 답변도 실패한 이미지를 모두 제거하면 추가 등록 없이 마무리한다", async () => {
+    handlers["POST /community/qna/5/files"] = fail(httpError(500));
+    await render(createElement(QnaDetailSection, { partId: "all", qnaId: 5 }));
+    await attach('input[type="file"]', ["a.png"]);
+    await click("등록하기");
+    expect(text()).toContain(IMAGE_ERROR);
+
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[aria-label="첨부 이미지 삭제"]')!.click());
+    await click("등록하기");
+    expect(text()).not.toContain(IMAGE_ERROR);
+    expect(bodies("POST", "/community/qna/5/answer")).toHaveLength(1);
+    expect(bodies("POST", "/community/qna/5/files")).toHaveLength(1);
   });
 });
 

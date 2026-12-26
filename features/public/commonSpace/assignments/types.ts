@@ -176,6 +176,16 @@ export type CommonSpaceAssignmentListItem = AssignmentItem & {
 };
 
 /**
+ * 제출이나 제출 취소는 서버에서 끝났지만 최신 제출 정보를 아직 확인하지 못한 과제다.
+ */
+export type CommonSpaceUnconfirmedAssignment = {
+  /** 서버에서 완료된 작업. 재조회 실패 안내 문구를 정하는 데 사용한다. */
+  action: "submitted" | "cancelled";
+  /** 재조회로 확인할 때까지 이전 상태 대신 표시할 과제 */
+  item: CommonSpaceAssignmentListItem;
+};
+
+/**
  * 과제 상세 화면이 사용하는 첨부파일 아이템이다.
  */
 export type CommonSpaceAssignmentAttachment = {

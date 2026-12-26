@@ -49,6 +49,18 @@ type QnaDraftImageItem = {
 };
 
 /**
+ * 답변은 등록됐지만 첨부 이미지를 모두 올리지 못한 상태다.
+ */
+type QnaAnswerUploadFailure = {
+  /** 이미 등록된 답변. 재시도할 때 답변을 다시 만들지 않는 데 사용한다. */
+  registeredAnswer?: CommonSpaceQnaAnswerMutationResult;
+  /** 지금까지 업로드에 성공한 이미지 수 */
+  uploadedCount: number;
+  /** 시간 초과나 서버 사유처럼 추가로 안내할 실패 원인. 없으면 빈 문자열 */
+  reasonMessage: string;
+};
+
+/**
  * 답변 입력창이 자동으로 늘어날 최대 높이다.
  */
 const QNA_ANSWER_TEXTAREA_MAX_HEIGHT = 220;
@@ -62,11 +74,22 @@ const QNA_ANSWER_SUBMIT_ERROR_MESSAGES = {
 };
 
 /**
- * 답변은 등록됐지만 첨부 이미지를 올리지 못했을 때의 안내 문구다.
+ * 답변은 등록됐지만 최신 답변 목록을 받지 못했을 때의 안내 문구다.
  */
-const QNA_ANSWER_UPLOAD_ERROR_MESSAGES = {
-  fallback: "첨부파일 업로드에 실패했습니다.",
-};
+const QNA_ANSWER_REFRESH_ERROR_MESSAGE =
+  "답변은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.";
+
+/**
+ * 답변은 등록됐지만 일부 첨부 이미지만 올라갔을 때의 안내 문구다.
+ */
+const QNA_ANSWER_PARTIAL_UPLOAD_ERROR_MESSAGE =
+  "답변은 등록되었으나 일부 첨부 이미지 업로드에 실패했습니다. 실패한 이미지만 다시 시도해 주세요.";
+
+/**
+ * 답변은 등록됐지만 첨부 이미지가 하나도 올라가지 않았을 때의 안내 문구다.
+ */
+const QNA_ANSWER_UPLOAD_ERROR_MESSAGE =
+  "답변은 등록되었으나 첨부 이미지 업로드에 실패했습니다. 이미지만 다시 시도해 주세요.";
 
 /**
  * 답변 이미지 확대 모달을 렌더링한다.
@@ -135,16 +158,16 @@ export default function QnaAnswersSection({
   const [fileErrorMessage, setFileErrorMessage] = useState("");
 
   /**
-   * 답변이나 첨부 이미지 등록에 실패한 이유를 알리는 안내 문구다.
+   * 답변 등록이나 등록 후 재조회에 실패했음을 알리는 안내 문구다.
    */
   const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
   /**
-   * 본문은 등록됐지만 이미지를 모두 올리지 못한 답변이다.
-   * 값이 있으면 답변을 다시 만들지 않고 남은 이미지만 이 답변에 업로드한다.
+   * 등록된 답변에 올리지 못한 이미지가 남은 상태다.
+   * 값이 있으면 본문을 잠그고, 답변을 다시 만들지 않은 채 실패한 이미지만 업로드한다.
    */
-  const [registeredAnswer, setRegisteredAnswer] =
-    useState<CommonSpaceQnaAnswerMutationResult>();
+  const [uploadFailure, setUploadFailure] =
+    useState<QnaAnswerUploadFailure | null>(null);
 
   /**
    * 답변 제출 처리 중 여부다.
@@ -233,7 +256,7 @@ export default function QnaAnswersSection({
     setDraftContent("");
     setDraftImages([]);
     setFileErrorMessage("");
-    setRegisteredAnswer(undefined);
+    setUploadFailure(null);
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -243,10 +266,14 @@ export default function QnaAnswersSection({
   /**
    * 답변을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 본문과 이미지를 유지한다.
    * 이미지만 실패하면 실패한 이미지만 남겨 다음 등록에서 답변이 중복 생성되지 않게 하고,
-   * 등록 후 재조회만 실패하면 작성창을 비운다.
+   * 등록 후 재조회만 실패하면 작성창을 비우고 등록 완료를 안내한다.
    */
   async function handleSubmitAnswer() {
-    if ((draftContent.trim() === "" && draftImages.length === 0) || isSubmitting) {
+    /** 새로 등록하거나 이어서 처리할 답변이 없는지 여부다. */
+    const isDraftEmpty =
+      !uploadFailure && draftContent.trim() === "" && draftImages.length === 0;
+
+    if (isDraftEmpty || isSubmitting) {
       return;
     }
 
@@ -261,21 +288,23 @@ export default function QnaAnswersSection({
         authorDescription: writerDescription,
         profileImageSrc: writerProfileImageSrc,
         profileImageAlt: writerProfileImageAlt,
-        registeredAnswer,
+        registeredAnswer: uploadFailure?.registeredAnswer,
       });
 
       resetDraft();
     } catch (error) {
       if (error instanceof QnaFileUploadError) {
-        setRegisteredAnswer(error.registeredAnswer);
         setDraftImages((prev) =>
           prev.filter((image) => error.failedFiles.includes(image.file)),
         );
-        setSubmitErrorMessage(
-          getSubmitErrorMessage(error.reason, QNA_ANSWER_UPLOAD_ERROR_MESSAGES),
-        );
+        setUploadFailure((prev) => ({
+          registeredAnswer: error.registeredAnswer,
+          uploadedCount: (prev?.uploadedCount ?? 0) + error.uploadedCount,
+          reasonMessage: getSubmitErrorMessage(error.reason, { fallback: "" }),
+        }));
       } else if (isRefreshError(error)) {
         resetDraft();
+        setSubmitErrorMessage(QNA_ANSWER_REFRESH_ERROR_MESSAGE);
       } else {
         setSubmitErrorMessage(
           getSubmitErrorMessage(error, QNA_ANSWER_SUBMIT_ERROR_MESSAGES),
@@ -356,7 +385,7 @@ export default function QnaAnswersSection({
             ref={draftTextareaRef}
             value={draftContent}
             onChange={handleDraftContentChange}
-            readOnly={registeredAnswer !== undefined}
+            readOnly={uploadFailure !== null}
             placeholder="답변 내용을 입력하세요."
             rows={1}
             className="mt-4 h-auto w-full resize-none bg-transparent text-[15px] leading-[1.27] text-white-1 placeholder:text-gray-5 focus:outline-none"
@@ -396,6 +425,19 @@ export default function QnaAnswersSection({
             </p>
           ) : null}
 
+          {uploadFailure ? (
+            <div role="alert" className="mt-3 break-words text-[14px] text-[#ff9ea8]">
+              <p>
+                {uploadFailure.uploadedCount > 0
+                  ? QNA_ANSWER_PARTIAL_UPLOAD_ERROR_MESSAGE
+                  : QNA_ANSWER_UPLOAD_ERROR_MESSAGE}
+              </p>
+              {uploadFailure.reasonMessage ? (
+                <p className="mt-1">{uploadFailure.reasonMessage}</p>
+              ) : null}
+            </div>
+          ) : null}
+
           {submitErrorMessage ? (
             <p
               role="alert"
@@ -424,6 +466,7 @@ export default function QnaAnswersSection({
               type="file"
               accept={IMAGE_UPLOAD_RULE.accept}
               multiple
+              disabled={uploadFailure !== null}
               onChange={handleImageChange}
               className="hidden"
             />
@@ -434,7 +477,11 @@ export default function QnaAnswersSection({
               disabled={isSubmitting}
               className="rounded-[8px] bg-main-1 px-7 py-5 text-[18px] font-semibold text-white-1 disabled:cursor-auto disabled:opacity-60"
             >
-              {isSubmitting ? "등록 중..." : "등록하기"}
+              {isSubmitting
+                ? "등록 중..."
+                : uploadFailure && draftImages.length > 0
+                  ? "이미지 다시 업로드"
+                  : "등록하기"}
             </button>
           </div>
         </div>

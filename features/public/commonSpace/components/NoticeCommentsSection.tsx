@@ -63,6 +63,12 @@ const NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES = {
 };
 
 /**
+ * 댓글은 등록됐지만 최신 댓글 목록을 받지 못했을 때의 안내 문구다.
+ */
+const NOTICE_COMMENT_REFRESH_ERROR_MESSAGE =
+  "댓글은 등록되었으나 최신 목록을 불러오지 못했습니다. 새로고침해 주세요.";
+
+/**
  * 마이페이지 프로필 응답을 댓글 작성자 표시용 데이터로 변환한다.
  */
 function toNoticeCommentViewerInfo(
@@ -153,7 +159,7 @@ export default function NoticeCommentsSection(
   const [fileErrorMessage, setFileErrorMessage] = useState("");
 
   /**
-   * 댓글 등록에 실패한 이유를 알리는 안내 문구다.
+   * 댓글 등록이나 등록 후 재조회에 실패했음을 알리는 안내 문구다.
    */
   const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
@@ -307,7 +313,7 @@ export default function NoticeCommentsSection(
 
   /**
    * 댓글을 등록한다. 등록에 실패하면 이유를 안내하고 작성 중인 본문과 이미지를 유지한다.
-   * 등록 후 재조회만 실패하면 같은 댓글을 다시 등록하지 않도록 작성창을 비운다.
+   * 등록 후 재조회만 실패하면 같은 댓글을 다시 등록하지 않도록 작성창을 비우고 등록 완료를 안내한다.
    */
   async function handleSubmitComment() {
     if (
@@ -331,6 +337,7 @@ export default function NoticeCommentsSection(
     } catch (error) {
       if (isRefreshError(error)) {
         resetDraft();
+        setSubmitErrorMessage(NOTICE_COMMENT_REFRESH_ERROR_MESSAGE);
       } else {
         setSubmitErrorMessage(
           getSubmitErrorMessage(error, NOTICE_COMMENT_SUBMIT_ERROR_MESSAGES),

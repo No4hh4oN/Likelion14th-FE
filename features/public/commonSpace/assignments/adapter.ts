@@ -29,6 +29,12 @@ export const ASSIGNMENT_SUBMISSION_UNKNOWN_LABEL = "상태 확인 실패";
 export const ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE =
   "제출 상태를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
 
+/**
+ * 제출 취소는 성공했지만 최신 정보를 다시 불러오지 못했을 때의 안내 문구다.
+ */
+export const ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE =
+  "과제 제출 취소는 완료되었으나 최신 정보를 불러오지 못했습니다. 새로고침하거나 다시 시도해 주세요.";
+
 const commonSpacePartIdToAssignmentTrack: Partial<
   Record<CommonSpacePartId, CommonSpaceAssignmentApiTrack>
 > = {
@@ -237,6 +243,28 @@ export function toAssignmentReviewState(
 }
 
 /**
+ * 제출본이 없는 과제의 카드 본문에 표시할 안내 문구를 정한다.
+ *
+ * @param submissionState 과제 제출 상태
+ * @returns 안내 문구. 제출본이 있으면 undefined
+ */
+function getAssignmentBodyMessage(
+  submissionState: CommonSpaceAssignmentListItem["submissionState"],
+) {
+  if (submissionState === "notSubmitted") {
+    return "아직 과제를 제출하지 않았습니다.";
+  }
+
+  if (submissionState === "closed") {
+    return "제출 기간이 종료되었습니다.";
+  }
+
+  return submissionState === "unknown"
+    ? ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE
+    : undefined;
+}
+
+/**
  * 목록 API 응답과 내 제출 조회 결과를 카드용 과제 아이템으로 변환한다.
  * 제출 조회에 실패한 과제는 마감 여부와 관계없이 `unknown`으로 두고 제출·수정·취소를 모두 막는다.
  *
@@ -272,14 +300,7 @@ export function toCommonSpaceAssignmentListItem(
     deadline: formatAssignmentDeadline(project.deadline),
     submissionState,
     reviewState,
-    bodyMessage:
-      submissionState === "notSubmitted"
-        ? "아직 과제를 제출하지 않았습니다."
-        : submissionState === "closed"
-          ? "제출 기간이 종료되었습니다."
-          : submissionState === "unknown"
-            ? ASSIGNMENT_SUBMISSION_UNKNOWN_MESSAGE
-            : undefined,
+    bodyMessage: getAssignmentBodyMessage(submissionState),
     submissionId: submission?.submissionId,
     submissionContent: submission?.content,
     submissionFiles,
@@ -311,6 +332,38 @@ export function toSubmittedAssignmentItem(
     bodyMessage: undefined,
     submissionContent: payload.request.content,
     submissionFiles: payload.files.map((file) => ({ name: file.name })),
+    reviewContent: undefined,
+    canResubmit: false,
+    canCancelSubmission: false,
+  };
+}
+
+/**
+ * 제출 취소는 성공했지만 최신 제출 정보를 받지 못한 과제에 임시로 표시할 아이템을 만든다.
+ * 이미 취소한 제출본이 남아 있는 것처럼 보여 다시 취소하지 않도록 제출본이 없는 상태로 표시한다.
+ *
+ * @param assignment 취소하기 전의 과제 아이템
+ * @param now 마감 여부를 판단할 기준 시각
+ * @returns 마감 전이면 미제출, 마감 후이면 제출 종료 상태로 바꾼 과제 아이템
+ */
+export function toCancelledAssignmentItem(
+  assignment: CommonSpaceAssignmentListItem,
+  now: Date = new Date(),
+): CommonSpaceAssignmentListItem {
+  const submissionState = toAssignmentSubmissionState(
+    null,
+    assignment.deadlineAt,
+    now,
+  );
+
+  return {
+    ...assignment,
+    submissionState,
+    reviewState: "hidden",
+    bodyMessage: getAssignmentBodyMessage(submissionState),
+    submissionId: undefined,
+    submissionContent: undefined,
+    submissionFiles: [],
     reviewContent: undefined,
     canResubmit: false,
     canCancelSubmission: false,

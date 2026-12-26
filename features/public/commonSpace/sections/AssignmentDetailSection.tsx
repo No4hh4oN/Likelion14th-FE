@@ -9,7 +9,11 @@ import {
   buildCommonSpaceAssignmentDetailHref,
   buildCommonSpaceHref,
 } from "../config";
-import { toSubmittedAssignmentItem } from "../assignments/adapter";
+import {
+  ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE,
+  toCancelledAssignmentItem,
+  toSubmittedAssignmentItem,
+} from "../assignments/adapter";
 import { commonSpaceAssignmentApiDataSource } from "../assignments/source";
 import {
   cacheAssignmentSubmissionFiles,
@@ -20,6 +24,7 @@ import type {
   CommonSpaceAssignmentListItem,
   CommonSpaceAssignmentLoadState,
   CommonSpaceAssignmentSubmissionRequest,
+  CommonSpaceUnconfirmedAssignment,
 } from "../assignments/types";
 import type { CommonSpacePartId } from "../types";
 
@@ -128,14 +133,14 @@ export default function AssignmentDetailSection({
     useState<CommonSpaceAssignmentDetailItem | null>(null);
 
   /**
-   * 제출은 완료됐지만 서버의 최신 제출 정보를 아직 확인하지 못한 과제다.
-   * 값이 있으면 이전 상태 대신 표시해 이미 제출한 과제의 중복 제출을 막는다.
+   * 제출이나 취소는 완료됐지만 서버의 최신 제출 정보를 아직 확인하지 못한 과제다.
+   * 값이 있으면 이전 상태 대신 표시해 이미 끝난 제출이나 취소를 반복하지 않게 한다.
    */
   const [unconfirmedAssignment, setUnconfirmedAssignment] =
-    useState<CommonSpaceAssignmentListItem | null>(null);
+    useState<CommonSpaceUnconfirmedAssignment | null>(null);
 
   /**
-   * 제출 완료 안내의 다시 시도로 제출 정보를 재조회하는 중인지 여부다.
+   * 제출·취소 완료 안내의 다시 시도로 제출 정보를 재조회하는 중인지 여부다.
    */
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -257,7 +262,7 @@ export default function AssignmentDetailSection({
    * 하단 제출 영역에 표시할 과제다.
    */
   const currentAssignment =
-    unconfirmedAssignment ?? currentAssignmentDetail.assignment;
+    unconfirmedAssignment?.item ?? currentAssignmentDetail.assignment;
 
   /**
    * D-Day 박스를 노출해야 하는지 여부다.
@@ -269,10 +274,10 @@ export default function AssignmentDetailSection({
   /**
    * 표시 중인 상세를 유지한 채 과제와 내 제출만 다시 조회한다. 실패해도 예외를 던지지 않는다.
    *
-   * @param submittedAssignment 방금 제출에 성공한 과제. 재조회로 확인할 때까지 제출 완료로 표시한다.
+   * @param completed 방금 제출하거나 취소한 과제. 재조회로 확인할 때까지 완료된 상태로 표시한다.
    */
   async function refreshAssignmentDetail(
-    submittedAssignment?: CommonSpaceAssignmentListItem,
+    completed?: CommonSpaceUnconfirmedAssignment,
   ) {
     const requestSequence = ++requestSequenceRef.current;
     const nextDetail = await commonSpaceAssignmentDataSource
@@ -289,13 +294,13 @@ export default function AssignmentDetailSection({
 
     if (nextDetail && nextDetail.assignment.submissionState !== "unknown") {
       setUnconfirmedAssignment(null);
-    } else if (submittedAssignment) {
-      setUnconfirmedAssignment(submittedAssignment);
+    } else if (completed) {
+      setUnconfirmedAssignment(completed);
     }
   }
 
   /**
-   * 제출 완료 안내에서 최신 제출 정보를 다시 조회한다.
+   * 제출·취소 완료 안내에서 최신 제출 정보를 다시 조회한다.
    */
   async function handleRefreshRetry() {
     setIsRefreshing(true);
@@ -332,26 +337,24 @@ export default function AssignmentDetailSection({
       payload.files.map((file) => ({ name: file.name })),
     );
 
-    await refreshAssignmentDetail(
-      toSubmittedAssignmentItem(currentAssignment, payload),
-    );
+    await refreshAssignmentDetail({
+      action: "submitted",
+      item: toSubmittedAssignmentItem(currentAssignment, payload),
+    });
   }
 
   /**
-   * 과제 제출을 취소한 뒤 상세 상태를 새로 불러온다.
+   * 과제 제출을 취소한 뒤 제출 정보를 갱신한다.
+   * 취소 실패만 호출자에게 전달하고, 취소 이후의 재조회 실패는 제출 영역에 따로 안내한다.
    */
   async function handleAssignmentCancel() {
     await commonSpaceAssignmentDataSource.deleteSubmission(assignmentId);
     clearCachedAssignmentSubmissionFiles(assignmentId);
 
-    const nextSectionData = await getAssignmentDetailSectionData(
-      partId,
-      assignmentId,
-    );
-
-    setAssignmentDetail(nextSectionData.assignmentDetail);
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setLoadState(nextSectionData.assignmentDetail ? "success" : "empty");
+    await refreshAssignmentDetail({
+      action: "cancelled",
+      item: toCancelledAssignmentItem(currentAssignment),
+    });
   }
 
   return (
@@ -451,7 +454,9 @@ export default function AssignmentDetailSection({
               className="flex flex-col items-start gap-3 rounded-[12px] bg-gray-6 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
             >
               <p className="text-[14px] font-medium text-white-1 sm:text-[16px]">
-                {ASSIGNMENT_DETAIL_REFRESH_ERROR_MESSAGE}
+                {unconfirmedAssignment.action === "submitted"
+                  ? ASSIGNMENT_DETAIL_REFRESH_ERROR_MESSAGE
+                  : ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE}
               </p>
               <button
                 type="button"

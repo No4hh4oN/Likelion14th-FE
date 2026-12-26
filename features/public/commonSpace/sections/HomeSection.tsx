@@ -634,6 +634,7 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
                     handleAssignmentSubmit(item.id, item.submissionState, payload)
                   }
                   onCancelSubmission={() => handleAssignmentCancel(item.id)}
+                  onRetrySubmissionStatus={assignmentArea.refresh}
                 />
               ))}
             </ul>

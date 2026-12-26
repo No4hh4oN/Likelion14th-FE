@@ -14,7 +14,9 @@ import {
   DEFAULT_COMMON_SPACE_ASSIGNMENT_PAGE_SIZE,
 } from "../assignments/constants";
 import {
+  ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE,
   reuseUnchangedAssignmentItems,
+  toCancelledAssignmentItem,
   toSubmittedAssignmentItem,
 } from "../assignments/adapter";
 import { commonSpaceAssignmentApiDataSource } from "../assignments/source";
@@ -26,6 +28,7 @@ import type {
   CommonSpaceAssignmentListItem,
   CommonSpaceAssignmentLoadState,
   CommonSpaceAssignmentSubmissionRequest,
+  CommonSpaceUnconfirmedAssignment,
 } from "../assignments/types";
 import { getCommonSpacePinnedNoticeItems } from "../notices/source";
 import type { CommonSpaceNoticeListItem } from "../notices/types";
@@ -87,15 +90,15 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   >([]);
 
   /**
-   * 제출은 완료됐지만 서버의 최신 제출 정보를 아직 확인하지 못한 과제다.
-   * 목록에서는 이전 상태 대신 이 값을 표시해 이미 제출한 과제의 중복 제출을 막는다.
+   * 제출이나 취소는 완료됐지만 서버의 최신 제출 정보를 아직 확인하지 못한 과제다.
+   * 목록에서는 이전 상태 대신 이 값을 표시해 이미 끝난 제출이나 취소를 반복하지 않게 한다.
    */
   const [unconfirmedItems, setUnconfirmedItems] = useState<
-    CommonSpaceAssignmentListItem[]
+    CommonSpaceUnconfirmedAssignment[]
   >([]);
 
   /**
-   * 제출 완료 안내의 다시 시도로 목록을 재조회하는 중인지 여부다.
+   * 제출·취소 완료 안내의 다시 시도로 목록을 재조회하는 중인지 여부다.
    */
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -186,7 +189,8 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   const filteredAssignmentItems = assignmentItems
     .map(
       (item) =>
-        unconfirmedItems.find((submitted) => submitted.id === item.id) ?? item,
+        unconfirmedItems.find((unconfirmed) => unconfirmed.item.id === item.id)
+          ?.item ?? item,
     )
     .filter((item) =>
       normalizedSearchKeyword
@@ -244,10 +248,10 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   /**
    * 표시 중인 목록을 유지한 채 최신 상태로 다시 조회한다. 실패해도 예외를 던지지 않고 기존 목록을 유지한다.
    *
-   * @param submittedItem 방금 제출에 성공한 과제. 재조회로 확인할 때까지 제출 완료로 표시한다.
+   * @param completed 방금 제출하거나 취소한 과제. 재조회로 확인할 때까지 완료된 상태로 표시한다.
    */
   async function refreshAssignmentItems(
-    submittedItem?: CommonSpaceAssignmentListItem,
+    completed?: CommonSpaceUnconfirmedAssignment,
   ) {
     const requestSequence = ++requestSequenceRef.current;
     const nextSectionData = await getAssignmentSectionData(partId).catch(
@@ -259,10 +263,10 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
     }
 
     setUnconfirmedItems((previousItems) => {
-      const candidates = submittedItem
+      const candidates = completed
         ? [
-            ...previousItems.filter((item) => item.id !== submittedItem.id),
-            submittedItem,
+            ...previousItems.filter(({ item }) => item.id !== completed.item.id),
+            completed,
           ]
         : previousItems;
 
@@ -270,7 +274,8 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
         ? candidates.filter((candidate) =>
             nextSectionData.assignmentItems.some(
               (item) =>
-                item.id === candidate.id && item.submissionState === "unknown",
+                item.id === candidate.item.id &&
+                item.submissionState === "unknown",
             ),
           )
         : candidates;
@@ -296,7 +301,7 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
   }
 
   /**
-   * 제출 완료 안내에서 최신 목록을 다시 조회한다.
+   * 제출·취소 완료 안내에서 최신 목록을 다시 조회한다.
    */
   async function handleRefreshRetry() {
     setIsRefreshing(true);
@@ -337,27 +342,42 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
       payload.files.map((file) => ({ name: file.name })),
     );
 
-    await refreshAssignmentItems(toSubmittedAssignmentItem(assignment, payload));
+    await refreshAssignmentItems({
+      action: "submitted",
+      item: toSubmittedAssignmentItem(assignment, payload),
+    });
   }
 
   /**
-   * 과제 제출 취소 이후 목록 상태를 갱신한다.
+   * 과제 제출을 취소한 뒤 목록을 갱신한다.
+   * 취소 실패만 호출자에게 전달하고, 취소 이후의 재조회 실패는 목록 위에 따로 안내한다.
+   *
+   * @param assignment 제출을 취소할 과제
    */
-  async function handleAssignmentCancel(assignmentId: number) {
-    await commonSpaceAssignmentDataSource.deleteSubmission(assignmentId);
-    clearCachedAssignmentSubmissionFiles(assignmentId);
+  async function handleAssignmentCancel(
+    assignment: CommonSpaceAssignmentListItem,
+  ) {
+    await commonSpaceAssignmentDataSource.deleteSubmission(assignment.id);
+    clearCachedAssignmentSubmissionFiles(assignment.id);
 
-    const nextSectionData = await getAssignmentSectionData(partId);
-
-    setAssignmentItems(nextSectionData.assignmentItems);
-    setPinnedNoticeItems(nextSectionData.pinnedNoticeItems);
-    setLoadState(
-      nextSectionData.assignmentItems.length > 0 ||
-        nextSectionData.pinnedNoticeItems.length > 0
-        ? "success"
-        : "empty",
-    );
+    await refreshAssignmentItems({
+      action: "cancelled",
+      item: toCancelledAssignmentItem(assignment),
+    });
   }
+
+  /**
+   * 재조회에 실패한 작업별 안내 문구다. 제출과 취소가 모두 있으면 둘 다 표시한다.
+   */
+  const refreshErrorMessages = [
+    ...new Set(
+      unconfirmedItems.map(({ action }) =>
+        action === "submitted"
+          ? ASSIGNMENT_LIST_REFRESH_ERROR_MESSAGE
+          : ASSIGNMENT_CANCEL_REFRESH_ERROR_MESSAGE,
+      ),
+    ),
+  ];
 
   /**
    * 로딩/에러/빈 상태에서 보여줄 안내 문구다.
@@ -404,14 +424,19 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
           </div>
         ) : (
           <>
-            {unconfirmedItems.length > 0 ? (
+            {refreshErrorMessages.length > 0 ? (
               <div
                 role="alert"
                 className="rounded-[18px] border border-gray-6 bg-[#202329] px-6 py-8 text-center"
               >
-                <p className="text-[16px] font-medium text-gray-3 sm:text-[18px]">
-                  {ASSIGNMENT_LIST_REFRESH_ERROR_MESSAGE}
-                </p>
+                {refreshErrorMessages.map((message) => (
+                  <p
+                    key={message}
+                    className="text-[16px] font-medium text-gray-3 sm:text-[18px]"
+                  >
+                    {message}
+                  </p>
+                ))}
                 <button
                   type="button"
                   onClick={handleRefreshRetry}
@@ -430,7 +455,7 @@ export default function AssignmentSection({ partId }: AssignmentSectionProps) {
                   assignment={item}
                   onClick={() => handleAssignmentClick(item.id)}
                   onSubmit={(payload) => handleAssignmentSubmit(item, payload)}
-                  onCancelSubmission={() => handleAssignmentCancel(item.id)}
+                  onCancelSubmission={() => handleAssignmentCancel(item)}
                   onRetrySubmissionStatus={() => refreshAssignmentItems()}
                 />
               ))}
