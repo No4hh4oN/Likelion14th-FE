@@ -9,26 +9,9 @@ import Login from "@/components/layout/Login";
 import UserInfo from "@/components/layout/UserInfo";
 import { getMyInfo } from "@/features/public/api";
 import { canAccessAdmin } from "@/features/admin/permissions";
-import { getActiveRecruitment } from "@/features/public/home/api";
 import type { MeResponse } from "@/features/public/type";
-import type { ActiveRecruitmentResponse } from "@/features/public/home/types";
-import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
+import { useActiveRecruitment } from "@/features/public/useActiveRecruitment";
 import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
-
-const kstDateTimePattern = /(Z|[+-]\d{2}:\d{2})$/;
-
-const parseKstDateTime = (value: string) => {
-  const normalized = kstDateTimePattern.test(value) ? value : `${value}+09:00`;
-  return Date.parse(normalized);
-};
-
-function calculateDday(endAt: string) {
-  const now = Date.now();
-  const end = parseKstDateTime(endAt);
-  const diffMs = end - now;
-  const remainDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-  return remainDays - 1;
-}
 
 function formatRemainingTime(diffMs: number) {
   const totalSeconds = Math.max(Math.floor(diffMs / 1000), 0);
@@ -41,45 +24,64 @@ function formatRemainingTime(diffMs: number) {
     .join(":");
 }
 
-function isUrgentDeadline(endAt: string) {
-  const diffMs = parseKstDateTime(endAt) - Date.now();
-  return diffMs > 0 && diffMs <= 1000 * 60 * 60;
-}
-
-function formatDDayLabel(endAt: string) {
-  const now = Date.now();
-  const end = parseKstDateTime(endAt);
-  const diffMs = end - now;
-
+/**
+ * 마감까지 남은 시간을 D-Day 문구로 변환합니다. 24시간 이내면 시:분:초로 표시합니다.
+ *
+ * @param diffMs 마감까지 남은 밀리초
+ * @returns 화면에 표시할 마감 문구
+ */
+function formatDDayLabel(diffMs: number) {
   if (diffMs <= 0) {
     return "마감";
   }
 
-  if (diffMs <= 1000 * 60 * 60 * 24) {
+  const dayMs = 1000 * 60 * 60 * 24;
+  if (diffMs <= dayMs) {
     return formatRemainingTime(diffMs);
   }
 
-  const remainDays = calculateDday(endAt);
-
-  if (remainDays > 0) {
-    return `D-${remainDays}`;
-  }
-
-  if (remainDays === 0) {
-    return "D-day";
-  }
-
-  return "마감";
+  return `D-${Math.ceil(diffMs / dayMs) - 1}`;
 }
 
+/**
+ * 마감까지 남은 시간을 1초마다 갱신해 표시합니다. 60분 이하로 남으면 강조색을 바꿉니다.
+ *
+ * @param props.end 활성 모집의 지원 마감 타임스탬프(ms)
+ */
+function DeadlineLabel({ end }: { end: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  /** 마감까지 남은 밀리초 */
+  const diffMs = end - now;
+
+  useEffect(() => {
+    const timerId = window.setInterval(() => setNow(Date.now()), 1000);
+
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, []);
+
+  return (
+    <span
+      className={`font-bold ${
+        diffMs > 0 && diffMs <= 1000 * 60 * 60
+          ? "text-[#FF5A5A]"
+          : "text-main-3"
+      }`}
+    >
+      {formatDDayLabel(diffMs)}
+    </span>
+  );
+}
+
+/**
+ * 공통 헤더입니다. 본문과 같은 모집 상태 판정을 사용해 서류 모집 중일 때만 마감 안내와 지원 버튼을 노출합니다.
+ */
 export default function Header() {
   const pathname = usePathname();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [me, setMe] = useState<MeResponse | null>(null);
-  const [ddayText, setDdayText] = useState("D-00");
-  const [isDocOpen, setIsDocOpen] = useState(false);
-  const [activeEndAt, setActiveEndAt] = useState<string | null>(null);
-  const [isDeadlineUrgent, setIsDeadlineUrgent] = useState(false);
+  const recruitmentStatus = useActiveRecruitment();
   const isFaqPage = pathname.startsWith("/14/faq");
 
   /** 로그아웃 후 회원 조회의 401 응답으로 토큰이 다시 발급되지 않도록 합니다. */
@@ -122,60 +124,6 @@ export default function Header() {
     }
   }, [isMenuOpen, checkAuth]);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchActiveRecruitment = async () => {
-      try {
-        const response: ActiveRecruitmentResponse | null =
-          await getActiveRecruitment();
-
-        if (!isMounted) {
-          return;
-        }
-
-        if (isDocumentOpenPhase(response?.phaseType)) {
-          setDdayText(formatDDayLabel(response.endAt));
-          setIsDocOpen(true);
-          setActiveEndAt(response.endAt);
-          setIsDeadlineUrgent(isUrgentDeadline(response.endAt));
-          return;
-        }
-
-        setIsDocOpen(false);
-        setActiveEndAt(null);
-        setIsDeadlineUrgent(false);
-      } catch {
-        if (isMounted) {
-          setIsDocOpen(false);
-          setActiveEndAt(null);
-          setIsDeadlineUrgent(false);
-        }
-      }
-    };
-
-    void fetchActiveRecruitment();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!activeEndAt) {
-      return;
-    }
-
-    const timerId = window.setInterval(() => {
-      setDdayText(formatDDayLabel(activeEndAt));
-      setIsDeadlineUrgent(isUrgentDeadline(activeEndAt));
-    }, 1000);
-
-    return () => {
-      window.clearInterval(timerId);
-    };
-  }, [activeEndAt]);
-
   const activeRole = me?.roles.find((role) => role.active) ?? me?.roles[0];
   const canUseAdminPage = me ? canAccessAdmin(me) : false;
 
@@ -212,7 +160,7 @@ export default function Header() {
           </Link>
 
           <div className="flex items-center gap-3 lg:gap-8">
-            {isDocOpen ? (
+            {recruitmentStatus.kind === "open" ? (
               <>
                 <p
                   className={`whitespace-nowrap text-[12px] font-medium text-white-1 sm:text-[14px] ${
@@ -220,13 +168,7 @@ export default function Header() {
                   }`}
                 >
                   지원 마감까지{" "}
-                  <span
-                    className={`font-bold ${
-                      isDeadlineUrgent ? "text-[#FF5A5A]" : "text-main-3"
-                    }`}
-                  >
-                    {ddayText}
-                  </span>
+                  <DeadlineLabel end={recruitmentStatus.period.end} />
                 </p>
                 <Link
                   href="/14/apply"
