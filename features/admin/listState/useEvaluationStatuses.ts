@@ -28,7 +28,9 @@ export async function loadEvaluationStatuses<TItem extends EvaluationTarget>({
   items,
   checkReviewed,
 }: EvaluationRequest<TItem>): Promise<EvaluationStatuses> {
+  /** 행 순서를 유지한 개별 조회 결과입니다. */
   const results = await Promise.allSettled(items.map(checkReviewed));
+  /** 조회에 성공했고 내가 평가를 마친 지원서 ID입니다. */
   const reviewedIds = new Set<number>();
   results.forEach((result, index) => {
     if (result.status === "fulfilled" && result.value) {
@@ -79,10 +81,12 @@ export function useEvaluationStatuses<TItem extends EvaluationTarget>(
 ) {
   /** 완료·미완료 필터 사이를 오갈 때는 이미 조회한 평가 상태를 재사용합니다. */
   const isActive = filter !== "ALL";
+  /** 필터를 사용하고 조회할 행이 있을 때만 평가 상태를 요청합니다. */
   const request = useMemo(
     () => (isActive && items.length > 0 ? { items, checkReviewed } : null),
     [checkReviewed, isActive, items],
   );
+  /** 현재 행에 대한 평가 상태 조회 결과입니다. */
   const { settled, isLoading } = useLatestRequest<
     EvaluationRequest<TItem>,
     EvaluationStatuses

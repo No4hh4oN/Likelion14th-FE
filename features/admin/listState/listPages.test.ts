@@ -33,6 +33,7 @@ const navigation = vi.hoisted(() => {
       return () => void listeners.delete(listener);
     },
     navigate(href: string) {
+      /** 이동할 주소의 쿼리이며 현재와 같으면 구독자에게 알리지 않습니다. */
       const next = new URLSearchParams(href.split("?")[1] ?? "");
       if (next.toString() === params.toString()) return;
       params = next;
@@ -43,6 +44,7 @@ const navigation = vi.hoisted(() => {
 
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
+  /** 실제 useRouter처럼 렌더링 사이에 참조가 유지되는 라우터입니다. */
   const router = {
     push(href: string) {
       navigation.pushed.push(href);
@@ -114,8 +116,11 @@ vi.mock("@/features/admin/interviews/InterviewCandidateDetailPage", async () => 
 
 /** 지연 응답을 원하는 순서로 완료하기 위한 Promise 제어기입니다. */
 function createDeferred<T>() {
+  /** 조회 성공 시점을 정하는 함수입니다. */
   let resolve!: (value: T) => void;
+  /** 조회 실패 시점을 정하는 함수입니다. */
   let reject!: (reason: unknown) => void;
+  /** 화면에 전달할 지연 응답입니다. */
   const promise = new Promise<T>((onResolve, onReject) => {
     resolve = onResolve;
     reject = onReject;
@@ -128,6 +133,7 @@ const NEVER = new Promise<never>(() => {});
 
 /** 지정한 단계의 두 모집을 목록 응답으로 만듭니다. */
 function createRecruitments(phaseType: string) {
+  /** 기본 모집과 이전 기수 모집입니다. */
   const items = [15, 14].map((recruitmentId) => ({
     recruitmentId,
     generation: recruitmentId + 2,
@@ -256,6 +262,7 @@ async function click(label: string) {
 
 /** 지정한 선택지를 가진 필터의 값을 바꿉니다. 여러 필터에 있는 값은 가장 뒤의 필터에 적용합니다. */
 async function choose(value: string) {
+  /** 값을 바꿀 필터입니다. */
   const select = [...container.querySelectorAll("select")].findLast((element) =>
     [...element.options].some((option) => option.value === value),
   )!;
@@ -280,6 +287,7 @@ function readRowIds() {
 
 /** 표에서 지원서 행을 클릭합니다. */
 async function clickRow(applicationId: number) {
+  /** 지원서 ID가 표시된 행입니다. */
   const row = [...container.querySelectorAll("tbody tr")].find((element) =>
     [...element.children].some((cell) => cell.textContent === String(applicationId)),
   ) as HTMLElement;
@@ -508,6 +516,18 @@ describe.each(DOMAINS)("$name 공통 흐름", (domain) => {
     expect(container.textContent).toContain("유효하지 않은 모집 ID입니다.");
   });
 
+  it("새 조회로 사라진 오류는 그 조회가 끝나기 전에 유효하지 않은 모집으로 이동해도 되살아나지 않는다", async () => {
+    domain.getList.mockRejectedValue(new Error("조회 실패"));
+    await open(domain.Page);
+    expect(container.textContent).toContain(domain.listError);
+
+    domain.getPending.mockReturnValue(NEVER);
+    await goTo(`?view=${domain.pendingView}&recruitmentId=14`);
+    await goTo("?recruitmentId=999");
+    expect(container.textContent).not.toContain(domain.listError);
+    expect(container.textContent).toContain("유효하지 않은 모집 ID입니다.");
+  });
+
   it("유효하지 않은 모집을 거치면 이전 목록의 인원을 다시 노출하지 않는다", async () => {
     await open(domain.Page);
     await goTo("?recruitmentId=999");
@@ -518,8 +538,11 @@ describe.each(DOMAINS)("$name 공통 흐름", (domain) => {
     expect(readRowIds()).toEqual([]);
   });
 
-  it("모집 목록 조회에 실패하면 안내하고 지원자 목록을 요청하지 않는다", async () => {
-    vi.mocked(getRecruitments).mockRejectedValue(new Error("모집 조회 실패"));
+  it.each([
+    ["조회에 실패하면", () => Promise.reject(new Error("모집 조회 실패"))],
+    ["응답이 비어 있으면", () => Promise.resolve(null)],
+  ])("모집 목록 %s 안내하고 지원자 목록을 요청하지 않는다", async (_, response) => {
+    vi.mocked(getRecruitments).mockImplementation(response as never);
     await open(domain.Page);
     expect(container.textContent).toContain("모집 목록을 불러오지 못했습니다.");
     expect(container.textContent).not.toContain("모집을 선택해 주세요.");
@@ -601,6 +624,11 @@ describe.each(DOMAINS)("$name 공통 흐름", (domain) => {
     it.each([
       ["권한 없음", () => Promise.resolve(createProfile("STAFF")), "합격을 일괄 확정할 권한이 없습니다."],
       ["권한 조회 실패", () => Promise.reject(new Error("실패")), "확정 권한을 확인하지 못했습니다."],
+      [
+        "역할이 없는 비정상 프로필",
+        () => Promise.resolve({ ...createProfile("STAFF"), roles: null }),
+        "확정 권한을 확인하지 못했습니다.",
+      ],
     ])("%s 상태에서는 확정할 수 없고 이유를 안내한다", async (_, profile, notice) => {
       vi.mocked(getMyInfo).mockImplementation(profile as never);
       await open(domain.Page, `?${pendingQuery}`);

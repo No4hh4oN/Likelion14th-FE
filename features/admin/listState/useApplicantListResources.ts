@@ -15,20 +15,24 @@ export type DecisionPermission = "loading" | "allowed" | "denied" | "error";
  * @returns 현재 사용자의 확정 권한 상태
  */
 export function useDecisionPermission() {
+  /** 권한을 확인하기 전에는 거절로 단정하지 않습니다. */
   const [permission, setPermission] = useState<DecisionPermission>("loading");
 
   useEffect(() => {
     /** 화면을 떠난 뒤 도착한 응답은 반영하지 않습니다. */
     let isMounted = true;
-    getMyInfo().then(
-      (profile) => {
+    /** 조회 실패와 권한을 판정할 수 없는 비정상 프로필을 모두 확인 실패로 처리합니다. */
+    const loadPermission = async () => {
+      try {
+        const profile = await getMyInfo();
         if (!isMounted) return;
         setPermission(canManageApplicantDecisions(profile) ? "allowed" : "denied");
-      },
-      () => {
+      } catch {
         if (isMounted) setPermission("error");
-      },
-    );
+      }
+    };
+
+    void loadPermission();
     return () => {
       isMounted = false;
     };
@@ -50,6 +54,7 @@ type RecruitmentsState = {
  * @returns 모집 목록, 조회 중 여부, 실패 여부
  */
 export function useRecruitments() {
+  /** 진입 직후 빈 목록으로 오해하지 않도록 조회 중 상태에서 시작합니다. */
   const [state, setState] = useState<RecruitmentsState>({
     recruitments: [],
     isLoading: true,
@@ -59,15 +64,18 @@ export function useRecruitments() {
   useEffect(() => {
     /** 화면을 떠난 뒤 도착한 응답은 반영하지 않습니다. */
     let isMounted = true;
-    getRecruitments({ page: 0, size: 20 }).then(
-      (response) => {
+    /** 조회 실패와 읽을 수 없는 응답을 모두 모집 목록 실패로 처리합니다. */
+    const loadRecruitments = async () => {
+      try {
+        const response = await getRecruitments({ page: 0, size: 20 });
         if (!isMounted) return;
         setState({ recruitments: response.items, isLoading: false, hasError: false });
-      },
-      () => {
+      } catch {
         if (isMounted) setState({ recruitments: [], isLoading: false, hasError: true });
-      },
-    );
+      }
+    };
+
+    void loadRecruitments();
     return () => {
       isMounted = false;
     };

@@ -86,6 +86,7 @@ export function parseEvaluationFilterParam(value: string | null): AdminEvaluatio
  * @returns 양의 정수 ID 또는 상세를 열지 않아야 하면 null
  */
 export function parseSelectedApplicationId(value: string | null) {
+  /** 검증 전 숫자로 변환한 지원서 ID입니다. */
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
 }
@@ -112,6 +113,7 @@ export function buildApplicantListHref(
   target: { path: string; viewParam?: string },
   query: ApplicantListQuery,
 ) {
+  /** 기본값을 제외하고 주소에 남길 조건입니다. */
   const params = new URLSearchParams();
   if (target.viewParam) params.set("view", target.viewParam);
   if (query.recruitmentId) params.set("recruitmentId", String(query.recruitmentId));
@@ -123,6 +125,7 @@ export function buildApplicantListHref(
     params.set("applicationId", String(query.applicationId));
   }
 
+  /** 조건이 없으면 물음표도 붙이지 않기 위한 쿼리 문자열입니다. */
   const search = params.toString();
   return `${target.path}${search ? `?${search}` : ""}`;
 }

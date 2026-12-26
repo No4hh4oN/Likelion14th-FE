@@ -10,6 +10,7 @@ export type SettledRequest<TRequest, TResult> = {
 /**
  * 가장 최근 요청의 응답만 반영하고 이전 요청의 늦은 성공·실패 응답은 버립니다.
  * 새 요청이 끝날 때까지 이전 결과를 유지하므로 호출자는 isLoading을 함께 확인해야 합니다.
+ * 이전 오류는 새 요청이 시작될 때 지우므로 그 요청이 중단되어도 다시 나타나지 않습니다.
  *
  * @param request 조회 조건. 참조가 바뀔 때마다 새로 조회하므로 useMemo로 고정해야 하며,
  * 조회하지 않을 때는 null을 전달합니다. null이 되면 이전 결과는 버리고 오류만 유지합니다.
@@ -20,10 +21,14 @@ export function useLatestRequest<TRequest extends object, TResult>(
   request: TRequest | null,
   load: (request: TRequest) => Promise<TResult>,
 ) {
+  /** 마지막으로 끝난 요청입니다. 현재 요청과 참조가 다르면 아직 조회 중입니다. */
   const [settled, setSettled] = useState<SettledRequest<TRequest, TResult> | null>(null);
 
   if (request === null && settled !== null && settled.result !== null) {
     setSettled({ ...settled, result: null });
+  }
+  if (request !== null && settled?.hasError && settled.request !== request) {
+    setSettled({ ...settled, hasError: false });
   }
 
   useEffect(() => {

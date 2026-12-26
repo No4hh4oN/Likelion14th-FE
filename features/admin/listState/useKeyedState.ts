@@ -21,6 +21,7 @@ export function useKeyedState<T>(
   );
 
   if (state.key !== key) {
+    /** 바뀐 기준에서 새로 시작할 값입니다. */
     const next = { key, value: getInitial() };
     setState(next);
     return [next.value, setValue];

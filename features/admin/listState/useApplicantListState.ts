@@ -74,19 +74,25 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
   filters,
   load,
 }: ApplicantListOptions<TView, TResult>) {
+  /** 목록 조건을 브라우저 이력에 남기는 라우터입니다. */
   const router = useRouter();
+  /** 목록 조건을 복원할 현재 주소의 쿼리입니다. */
   const searchParams = useSearchParams();
   /** 주소가 바뀌면 필터와 페이지를 URL 값으로 복원하는 기준입니다. */
   const queryKey = searchParams.toString();
+  /** 주소에 반영된 페이지 번호이며 아직 이동 중인 페이지와 구분합니다. */
   const queryPage = parseApplicantPage(searchParams.get("page"));
   /** 필터가 적용된 목록의 페이지 번호입니다. */
   const [page, setPage] = useKeyedState(queryKey, () => queryPage);
+  /** 조회와 주소에 적용할 파트 필터입니다. */
   const [part, setPart] = useKeyedState(queryKey, () =>
     parsePartParam(searchParams.get("part")),
   );
+  /** 조회와 주소에 적용할 지원 상태 필터입니다. */
   const [status, setStatus] = useKeyedState(queryKey, () =>
     parseStatusParam(searchParams.get("status")),
   );
+  /** 화면에 없어도 주소에 유지해 다른 목록으로 이어지는 내 평가 필터입니다. */
   const [evaluationFilter, setEvaluationFilter] = useKeyedState(queryKey, () =>
     parseEvaluationFilterParam(searchParams.get("evaluation")),
   );
@@ -95,7 +101,9 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
     searchParams.get("applicationId"),
   );
 
+  /** 합격 확정 버튼과 안내에 사용할 현재 사용자의 권한입니다. */
   const decisionPermission = useDecisionPermission();
+  /** 모집 선택 목록과 조회 상태입니다. */
   const {
     recruitments,
     isLoading: isRecruitmentsLoading,
@@ -113,16 +121,22 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
     recruitmentId,
     () => null,
   );
+  /** 드롭다운에 표시할 모집 ID이며, 조회 전에는 목록에 적용된 모집과 다를 수 있습니다. */
   const selectedRecruitmentId = recruitmentDraft ?? String(recruitmentId ?? "");
+  /** 확정 실패 안내입니다. 다른 모집으로 옮기면 지웁니다. */
   const [actionError, setActionError] = useKeyedState(recruitmentId, () => "");
+  /** 확정 성공 안내입니다. 다른 모집으로 옮기면 지웁니다. */
   const [actionMessage, setActionMessage] = useKeyedState(recruitmentId, () => "");
 
   /** URL과 목록이 동기화될 때까지 예비 합격자 조회와 확정을 보류합니다. */
   const isPendingPageChanging = isPendingView && page !== queryPage;
+  /** 조건이 같아도 확정이나 상세 저장 후 목록을 다시 조회하게 하는 갱신 차수입니다. */
   const [reloadToken, setReloadToken] = useState(0);
   /** 화면에 표시하지 않는 필터는 URL에 남아 있어도 조회 조건에서 제외합니다. */
   const requestPart = filters.part && part !== "ALL" ? part : undefined;
+  /** 파트와 같은 기준으로 조회에 적용할 지원 상태입니다. */
   const requestStatus = filters.status && status !== "ALL" ? status : undefined;
+  /** 현재 조회 조건입니다. 모집이 없거나 주소 반영을 기다리면 조회하지 않도록 null입니다. */
   const request = useMemo<ApplicantListRequest<TView> | null>(
     () =>
       recruitmentId === null || isPendingPageChanging
@@ -145,6 +159,7 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
       view,
     ],
   );
+  /** 최신 요청만 반영한 조회 결과와 진행 상태입니다. */
   const { settled, isLoading, dismissError } = useLatestRequest(request, load);
   /** 하위 화면 전환 직후에는 이전 화면의 결과일 수 있어 페이지가 결과의 화면 구분을 확인해야 합니다. */
   const result = settled?.result ?? null;
@@ -159,14 +174,16 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
         )
       : undefined;
   /** 실패한 조회의 화면입니다. 새 조회가 시작되면 숨기고 조회할 수 없는 동안에는 유지합니다. */
-  const failedView = settled?.hasError && !isLoading ? settled.request.view : null;
+  const failedView = settled?.hasError ? settled.request.view : null;
 
   /** 버튼이 다시 렌더링되기 전의 연속 클릭도 차단합니다. */
   const finalizeInFlight = useRef(false);
+  /** 확정 요청 중 버튼과 모집 선택을 잠그는 표시 상태입니다. */
   const [isFinalizeLoading, setIsFinalizeLoading] = useState(false);
 
   /** 현재 목록 조건에 변경할 값만 덮어써 주소에 저장합니다. */
   const pushQuery = (next: Partial<ApplicantListQuery>) => {
+    /** 변경할 조건을 반영한 목록 주소입니다. */
     const href = buildApplicantListHref(getApplicantManagementViewMeta(view), {
       recruitmentId,
       page,
@@ -244,6 +261,7 @@ export function useApplicantListState<TView extends AdminApplicantListView, TRes
     setActionMessage("");
 
     try {
+      /** 확정 성공 여부와 확정 인원입니다. */
       const response = await requestFinalize({ recruitmentId: target.recruitmentId });
       if (!response.ok) {
         setActionError(failureMessage);
