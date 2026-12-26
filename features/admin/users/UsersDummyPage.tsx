@@ -168,6 +168,7 @@ function DetailRow({ label, value }: { label: string; value: string | number }) 
   );
 }
 
+/** 관리자용 사용자 목록을 조회하고, URL의 loginId로 선택한 사용자의 상세 정보를 함께 표시합니다. */
 export default function UsersDummyPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -344,7 +345,7 @@ export default function UsersDummyPage() {
   };
 
   return (
-    <section className="bg-background px-4 py-10 text-white lg:px-8 lg:py-14">
+    <section className="bg-background px-4 pb-10 pt-24 text-white lg:px-8 lg:pb-14 lg:pt-28 print:py-0">
       <div className="mx-auto max-w-[1400px]">
         <h1 className="text-[34px] font-bold tracking-[-0.02em]">Users</h1>
         <p className="mt-2 text-sm text-gray-4">Connected to `/api/admin/users`.</p>

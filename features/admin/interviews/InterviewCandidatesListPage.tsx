@@ -761,7 +761,7 @@ export default function InterviewCandidatesListPage() {
   );
 
   return (
-    <section className="bg-background px-4 py-10 text-white lg:px-8 lg:py-14 print:bg-white print:px-0 print:py-0 print:text-black">
+    <section className="bg-background px-4 pb-10 pt-24 text-white lg:px-8 lg:pb-14 lg:pt-28 print:bg-white print:px-0 print:py-0 print:text-black">
       <div className="mx-auto max-w-[1200px]">
         <h1 className="text-[34px] font-bold tracking-[-0.02em] print:hidden">
           {viewMeta.pageTitle}
