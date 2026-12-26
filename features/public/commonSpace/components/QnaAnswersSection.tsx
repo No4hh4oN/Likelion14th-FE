@@ -14,6 +14,9 @@ import type {
   CommonSpaceQnaAnswerMutationResult,
 } from "../qna/types";
 
+/**
+ * 답변 목록과 작성창에 필요한 데이터와 등록·재조회 동작이다.
+ */
 type QnaAnswersSectionProps = {
   /** 현재 상세 화면의 질문 식별자 */
   qnaId: number;

@@ -544,6 +544,67 @@ describe("과제 두 건의 요청이 겹칠 때", () => {
     expect(bodies("PUT", "/projects/7/submit")).toHaveLength(0);
   });
 
+  /**
+   * 7번 과제의 수정 제출이 기존 파일을 기다리는 사이 상태를 알 수 없게 되어 팝업이 닫힌 뒤, 상태를 복원한다.
+   *
+   * @param element 과제 카드 두 장을 표시하는 화면
+   * @param status 다시 시도로 복원할 7번 과제의 제출 상태
+   * @returns 닫힌 팝업이 기다리던 기존 파일의 응답을 완료하는 함수
+   */
+  async function restoreAfterDialogClosed(element: ReactElement, status: string) {
+    /** 첨부파일이 있어 수정 제출 전에 기존 파일을 내려받아야 하는 제출본입니다. */
+    const submission = {
+      submitted: true,
+      files: [{ fileId: 1, originalFileName: "old.txt", fileUrl: "/old.txt" }],
+    };
+    const existingFile = deferred();
+    vi.stubGlobal("fetch", () => existingFile.promise);
+    handlers["GET /projects/7/submit"] = () => ({ ...submission, status: "REJECTED" });
+    handlers["GET /projects/8/submit"] = fail(httpError(500));
+    await render(element);
+
+    const refreshed = deferred();
+    handlers["GET /projects/7/submit"] = () => refreshed.promise;
+    await click("다시 시도");
+    await click("과제 수정하기");
+    await click("수정 제출");
+    await act(async () => refreshed.reject(httpError(500)));
+    await flush();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    handlers["GET /projects/7/submit"] = () => ({ ...submission, status });
+    await click("다시 시도");
+
+    return async () => {
+      await act(async () => existingFile.resolve({ ok: true, blob: async () => new Blob(["x"]) }));
+      await flush();
+    };
+  }
+
+  it.each(listScreens)("%s: 닫힌 팝업의 늦은 제출은 평가 완료로 복원된 뒤에도 전송되지 않는다", async (_, element) => {
+    const finishExistingFile = await restoreAfterDialogClosed(element(), "APPROVED");
+    expect(text()).toContain("평가 완료");
+    await finishExistingFile();
+
+    expect(bodies("PUT", "/projects/7/submit")).toHaveLength(0);
+    expect(bodies("POST", "/projects/7/submit")).toHaveLength(0);
+  });
+
+  it.each(listScreens)("%s: 닫힌 팝업의 늦은 제출·닫기가 새로 연 팝업과 작성 내용을 건드리지 않는다", async (_, element) => {
+    const finishExistingFile = await restoreAfterDialogClosed(element(), "REJECTED");
+    await click("과제 수정하기");
+    await type('[role="dialog"] textarea', "새 팝업 본문");
+    await finishExistingFile();
+
+    expect(bodies("PUT", "/projects/7/submit")).toHaveLength(0);
+    expect(document.body.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe("새 팝업 본문");
+
+    // 새 팝업의 제출과 닫기는 정상 동작해야 합니다.
+    await click("수정 제출");
+    expect(bodies("PUT", "/projects/7/submit")).toHaveLength(1);
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it.each(listScreens)("%s: 재조회가 끝나도 내용이 그대로인 과제의 작성 중인 제출 본문을 유지한다", async (_, element) => {
     handlers["GET /projects/8/submit"] = fail(httpError(500));
     await render(element());
@@ -622,6 +683,26 @@ describe("요청이 끝나기 전에 다른 글로 이동할 때", () => {
     expect(text()).toContain("평가 완료");
     expect(text()).not.toContain(CANCEL_REFRESH_ERROR);
     expect(bodies("GET", "/projects/7")).toHaveLength(0);
+  });
+
+  it("과제 A의 취소가 B로 이동한 뒤 실패하면 B 화면에 취소 실패 알림을 띄우지 않는다", async () => {
+    const alert = vi.fn();
+    vi.stubGlobal("confirm", () => true);
+    vi.stubGlobal("alert", alert);
+    const detail = handlers["GET /projects/7"](undefined) as object;
+    handlers["GET /projects/8"] = () => ({ ...detail, projectId: 8, title: "과제 둘" });
+    handlers["GET /projects/8/submit"] = () => ({ submitted: true, status: "APPROVED" });
+    handlers["GET /projects/7/submit"] = () => ({ submitted: true, status: "PENDING" });
+    const late = deferred();
+    handlers["DELETE /projects/7/submit"] = () => late.promise;
+    await render(createElement(AssignmentDetailSection, { partId: "all", assignmentId: 7 }));
+    await click("제출 취소하기");
+    await render(createElement(AssignmentDetailSection, { partId: "all", assignmentId: 8 }));
+    await act(async () => late.reject(httpError(500)));
+    await flush();
+
+    expect(alert).not.toHaveBeenCalled();
+    expect(document.body.querySelector("h2")?.textContent).toBe("과제 둘");
   });
 
   it("질문 A의 늦은 이미지 재업로드가 질문 B를 덮지 않고, 다음 답변은 B에 새로 등록된다", async () => {

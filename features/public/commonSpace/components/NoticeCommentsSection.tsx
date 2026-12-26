@@ -17,6 +17,9 @@ import type {
   CommonSpaceNoticeCommentItem,
 } from "../notices/types";
 
+/**
+ * 댓글 목록과 작성창에 필요한 데이터와 등록·재조회 동작이다.
+ */
 type NoticeCommentsSectionProps = {
   /** 댓글이 속한 게시글 식별자 */
   noticeId: number;

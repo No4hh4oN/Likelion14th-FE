@@ -60,6 +60,9 @@ type QnaUploadFailure = {
   reasonMessage: string;
 };
 
+/**
+ * 본문 편집 도구의 버튼 하나에 필요한 표시 정보와 동작이다.
+ */
 type QnaWriteToolbarButtonProps = {
   /** 버튼에 표시할 텍스트 또는 요소 */
   label: string;
@@ -75,6 +78,9 @@ type QnaWriteToolbarButtonProps = {
   disabled?: boolean;
 };
 
+/**
+ * 글자 색상 버튼과 숨겨진 색상 입력을 연결하는 데 필요한 값이다.
+ */
 type QnaWriteColorButtonProps = {
   /** 현재 선택된 글자 색상 */
   color: string;
