@@ -420,6 +420,7 @@ function ApplyPageContent() {
   >([]);
   /**
    * 현재 편집 중인 지원서 ID입니다.
+   * 저장 시 이 ID의 답변 전체를 덮어쓰므로, 기존 답변 복원을 마쳤거나 이 화면에서 새로 생성한 경우에만 설정합니다.
    */
   const [applicationId, setApplicationId] = useState<number | null>(null);
   /**
@@ -428,13 +429,13 @@ function ApplyPageContent() {
   const [applicationStatus, setApplicationStatus] =
     useState<ApplicationStatus | null>(null);
   /**
-   * 현재 사용자의 지원서 수정 가능 여부입니다.
+   * 서버가 내려준 지원서 수정 허용 여부입니다. 화면에서는 조회 상태까지 반영한 canEditApplication을 사용합니다.
    */
-  const [canEditApplication, setCanEditApplication] = useState(true);
+  const [isEditAllowed, setIsEditAllowed] = useState(true);
   /**
-   * 현재 사용자의 지원서 제출 가능 여부입니다.
+   * 서버가 내려준 지원서 제출 허용 여부입니다. 화면에서는 조회 상태까지 반영한 canSubmitApplication을 사용합니다.
    */
-  const [canSubmitApplication, setCanSubmitApplication] = useState(true);
+  const [isSubmitAllowed, setIsSubmitAllowed] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -446,7 +447,19 @@ function ApplyPageContent() {
   const [actionErrorMessage, setActionErrorMessage] = useState("");
   const [activeRecruitment, setActiveRecruitment] =
     useState<ActiveRecruitmentResponse | null>(null);
+  /**
+   * 모집 정보와 기존 지원서 조회 결과에 따른 화면 상태입니다.
+   */
   const [pageStatus, setPageStatus] = useState<ApplyPageStatus>("loading");
+  /**
+   * 초기 조회를 다시 실행하기 위한 재시도 횟수입니다.
+   */
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  /**
+   * 가장 최근에 시작한 초기 조회의 순번입니다.
+   * 재조회나 언마운트 이후 늦게 도착한 응답이 최신 화면을 덮어쓰지 않도록 비교 기준으로 사용합니다.
+   */
+  const loadSequenceRef = useRef(0);
   const [loadErrorMessage, setLoadErrorMessage] = useState("");
   const [isPartQuestionGuideOpen, setIsPartQuestionGuideOpen] = useState(false);
   const [apiCommonQuestions, setApiCommonQuestions] = useState<QuestionItem[]>(
@@ -460,6 +473,18 @@ function ApplyPageContent() {
     [apiPartQuestionMap, selectedPart],
   );
   const selectedPartQuestionGuideText = partQuestionGuideTextMap[selectedPart];
+  /**
+   * 신규 작성임을 확인했거나 기존 답변 복원을 마쳐, 화면의 답변을 저장해도 되는 상태인지 여부입니다.
+   */
+  const isApplicationLoaded = pageStatus === "new" || pageStatus === "restored";
+  /**
+   * 현재 사용자의 지원서 수정 가능 여부입니다.
+   */
+  const canEditApplication = isApplicationLoaded && isEditAllowed;
+  /**
+   * 현재 사용자의 지원서 제출 가능 여부입니다.
+   */
+  const canSubmitApplication = isApplicationLoaded && isSubmitAllowed;
   /**
    * 저장/제출/파일 업로드 중 하나라도 진행 중인지 여부입니다.
    */
@@ -491,10 +516,17 @@ function ApplyPageContent() {
     : `최대 ${MAX_PORTFOLIO_FILES}개 업로드를 완료했습니다.`;
 
   useEffect(() => {
-    let isMounted = true;
+    const loadSequence = ++loadSequenceRef.current;
+
+    /**
+     * 이 조회가 여전히 최신 조회인지 확인합니다.
+     * @returns 재조회나 언마운트로 무효화되지 않았으면 true
+     */
+    const isLatestLoad = () => loadSequence === loadSequenceRef.current;
 
     /**
      * 모집 정보, 질문, 기존 지원서 데이터를 한 번에 로드합니다.
+     * 기존 지원서 조회에 실패하면 빈 폼을 열지 않고 applicationError 상태로 전환합니다.
      */
     const loadActiveRecruitment = async () => {
       const accessToken = getAccessToken();
@@ -508,7 +540,7 @@ function ApplyPageContent() {
 
       try {
         const recruitment = await getActiveRecruitment();
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
 
@@ -544,7 +576,7 @@ function ApplyPageContent() {
         const questionResponse = await getDocumentQuestions(
           recruitment.recruitmentId,
         );
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
 
@@ -589,6 +621,22 @@ function ApplyPageContent() {
             (part) => groupedPartQuestions[part].length > 0,
           ) ?? "front-end";
 
+        const requestedApplicationId = Number(requestedApplicationIdRaw);
+
+        /**
+         * 제출 완료 화면으로 보내야 하는 지원서인지 확인합니다.
+         * @param id 현재 모집의 기존 지원서 ID
+         * @param status 정규화한 지원서 상태
+         * @returns 제출을 마쳤고 URL로 수정을 요청한 지원서가 아니면 true
+         */
+        const shouldOpenCompletePage = (
+          id: number,
+          status: ApplicationStatus | null,
+        ) =>
+          status === "SUBMITTED" &&
+          !(requestedApplicationIdRaw && requestedApplicationId === id);
+
+        let nextPageStatus: ApplyPageStatus = "new";
         let nextSelectedPart = firstPartWithQuestions;
         let nextApplicationId: number | null = null;
         let nextApplicationStatus: ApplicationStatus | null = null;
@@ -612,13 +660,30 @@ function ApplyPageContent() {
 
         try {
           const applicationList = await getApplications();
+          if (!isLatestLoad()) {
+            return;
+          }
+
           const existingApplication = applicationList.items.find(
             (item) => item.recruitmentId === recruitment.recruitmentId,
           );
 
           if (existingApplication) {
-            nextApplicationId = existingApplication.applicationId;
             nextApplicationStatus = normalizeStatus(existingApplication.status);
+
+            // 완료 화면 이동에는 답변이 필요 없으므로 상세 조회 성공 여부와 무관하게 이동합니다.
+            if (
+              shouldOpenCompletePage(
+                existingApplication.applicationId,
+                nextApplicationStatus,
+              )
+            ) {
+              router.replace(
+                `/14/apply/complete?applicationId=${existingApplication.applicationId}`,
+              );
+              return;
+            }
+
             nextCanEditApplication =
               typeof existingApplication.canEdit === "boolean"
                 ? existingApplication.canEdit
@@ -631,6 +696,10 @@ function ApplyPageContent() {
             const detail = await getApplicationDetail(
               existingApplication.applicationId,
             );
+            if (!isLatestLoad()) {
+              return;
+            }
+
             const detailPart = toPartKey(detail.applyPart);
             if (detailPart) {
               nextSelectedPart = detailPart;
@@ -672,9 +741,24 @@ function ApplyPageContent() {
             if (detailStatus) {
               nextApplicationStatus = detailStatus;
             }
+
+            nextApplicationId = existingApplication.applicationId;
+            nextPageStatus = "restored";
           }
         } catch {
-          // If existing application lookup fails, keep empty form state.
+          if (!isLatestLoad()) {
+            return;
+          }
+          // 기존 지원서 유무나 답변을 확인하지 못했으므로, 빈 답변이 저장되지 않도록 폼을 열지 않습니다.
+          setApplicationId(null);
+          setPageStatus("applicationError");
+          return;
+        }
+
+        // 조회 중 로그아웃했다면 이전 세션의 지원서를 화면에 복원하지 않습니다.
+        if (!getAccessToken()) {
+          router.replace("/auth");
+          return;
         }
 
         setSelectedPart(nextSelectedPart);
@@ -686,21 +770,14 @@ function ApplyPageContent() {
         setUploadedPortfolioFiles(nextUploadedPortfolioFiles);
         setApplicationId(nextApplicationId);
         setApplicationStatus(nextApplicationStatus);
-        setCanEditApplication(nextCanEditApplication);
-        setCanSubmitApplication(nextCanSubmitApplication);
+        setIsEditAllowed(nextCanEditApplication);
+        setIsSubmitAllowed(nextCanSubmitApplication);
         setActionMessage("");
         setActionErrorMessage("");
 
-        const requestedApplicationId = Number(requestedApplicationIdRaw);
-        const isEditRequestForSubmitted =
-          !!requestedApplicationIdRaw &&
-          Number.isFinite(requestedApplicationId) &&
-          requestedApplicationId === nextApplicationId;
-
         if (
-          nextApplicationStatus === "SUBMITTED" &&
           nextApplicationId &&
-          !isEditRequestForSubmitted
+          shouldOpenCompletePage(nextApplicationId, nextApplicationStatus)
         ) {
           router.replace(
             `/14/apply/complete?applicationId=${nextApplicationId}`,
@@ -708,9 +785,9 @@ function ApplyPageContent() {
           return;
         }
 
-        setPageStatus("ready");
+        setPageStatus(nextPageStatus);
       } catch {
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
         setPageStatus("error");
@@ -723,9 +800,9 @@ function ApplyPageContent() {
     void loadActiveRecruitment();
 
     return () => {
-      isMounted = false;
+      loadSequenceRef.current += 1;
     };
-  }, [buildResultRedirectHref, requestedApplicationIdRaw, router]);
+  }, [buildResultRedirectHref, loadAttempt, requestedApplicationIdRaw, router]);
 
   useEffect(() => {
     setIsPartQuestionGuideOpen(false);
@@ -801,6 +878,31 @@ function ApplyPageContent() {
   };
 
   /**
+   * 기존 지원서 조회에 실패한 화면에서 초기 조회를 처음부터 다시 실행합니다.
+   */
+  const handleRetryLoad = () => {
+    setLoadAttempt((prev) => prev + 1);
+  };
+
+  /**
+   * 새로 생성한 지원서를 현재 화면의 편집 대상으로 연결합니다.
+   * 생성 요청 중 화면이 재조회됐다면 현재 답변이 생성한 지원서의 답변과 다를 수 있으므로 연결하지 않습니다.
+   * @param createdApplicationId 생성된 지원서 ID
+   * @param loadSequence 생성 요청을 시작한 시점의 초기 조회 순번
+   */
+  const linkCreatedApplication = (
+    createdApplicationId: number,
+    loadSequence: number,
+  ) => {
+    if (loadSequence !== loadSequenceRef.current) {
+      return;
+    }
+
+    setApplicationId(createdApplicationId);
+    setApplicationStatus("DRAFT");
+  };
+
+  /**
    * DRAFT 상태 지원서를 저장합니다.
    */
   const handleSaveDraft = async () => {
@@ -811,6 +913,8 @@ function ApplyPageContent() {
     setIsSaving(true);
     setActionMessage("");
     setActionErrorMessage("");
+
+    const loadSequence = loadSequenceRef.current;
 
     try {
       const isNewDraft = !applicationId;
@@ -825,8 +929,7 @@ function ApplyPageContent() {
           activeRecruitment.recruitmentId,
           payload,
         );
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
+        linkCreatedApplication(created.applicationId, loadSequence);
       }
 
       setActionMessage("임시 저장이 완료되었습니다.");
@@ -897,6 +1000,8 @@ function ApplyPageContent() {
     setActionMessage("");
     setActionErrorMessage("");
 
+    const loadSequence = loadSequenceRef.current;
+
     try {
       const payload = buildDraftPayload();
       let targetApplicationId = applicationId;
@@ -909,7 +1014,7 @@ function ApplyPageContent() {
           payload,
         );
         targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
+        linkCreatedApplication(created.applicationId, loadSequence);
       }
 
       if (!targetApplicationId) {
@@ -975,6 +1080,8 @@ function ApplyPageContent() {
     setActionMessage("");
     setActionErrorMessage("");
 
+    const loadSequence = loadSequenceRef.current;
+
     try {
       let targetApplicationId = applicationId;
 
@@ -987,8 +1094,7 @@ function ApplyPageContent() {
           buildDraftPayload(true),
         );
         targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
+        linkCreatedApplication(created.applicationId, loadSequence);
       }
 
       const uploadedFiles: UploadedPortfolioFile[] = [];
@@ -1005,6 +1111,10 @@ function ApplyPageContent() {
             uploaded.originalName ?? selectedFile.name,
           ),
         });
+      }
+
+      if (loadSequence !== loadSequenceRef.current) {
+        return;
       }
 
       setUploadedPortfolioFiles((prev) => {
@@ -1109,6 +1219,8 @@ function ApplyPageContent() {
     setActionMessage("");
     setActionErrorMessage("");
 
+    const loadSequence = loadSequenceRef.current;
+
     try {
       let targetApplicationId = applicationId;
 
@@ -1121,8 +1233,7 @@ function ApplyPageContent() {
           buildDraftPayload(true),
         );
         targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
+        linkCreatedApplication(created.applicationId, loadSequence);
       }
 
       const uploaded = await uploadApplicationFile(
@@ -1194,6 +1305,32 @@ function ApplyPageContent() {
       <section className="bg-background px-4 py-20 text-white lg:px-6">
         <div className="mx-auto max-w-290 rounded-[10px] bg-gray-7 px-6 py-12 text-center">
           {loadErrorMessage}
+        </div>
+      </section>
+    );
+  }
+
+  if (pageStatus === "applicationError") {
+    return (
+      <section className="bg-background px-4 py-20 text-white lg:px-6">
+        <div
+          role="alert"
+          className="mx-auto max-w-290 break-keep rounded-[10px] bg-gray-7 px-6 py-12 text-center"
+        >
+          <h2 className="text-[18px] font-bold lg:text-[24px]">
+            기존 지원서를 불러오지 못했습니다.
+          </h2>
+          <p className="mt-3 text-[14px] leading-[1.6] text-gray-4 lg:text-[16px]">
+            일시적인 오류가 발생해 작성 중인 지원서 정보를 확인하지 못했습니다.
+            기존 답변이 덮어씌워지지 않도록 저장과 제출이 일시 중단되었습니다.
+          </p>
+          <button
+            type="button"
+            onClick={handleRetryLoad}
+            className="mt-6 cursor-pointer rounded-full bg-main-1 px-8 py-3 text-[14px] font-bold text-white-1 lg:text-[16px]"
+          >
+            다시 시도
+          </button>
         </div>
       </section>
     );
