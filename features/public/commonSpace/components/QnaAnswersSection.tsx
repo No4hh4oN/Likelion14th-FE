@@ -3,7 +3,6 @@
 
 import Image from "next/image";
 import { useEffect, useId, useRef, useState } from "react";
-import { getRenderableCommonSpaceQnaHtml } from "../qna/html";
 import DetailAttachmentList from "./DetailAttachmentList";
 import type {
   CommonSpaceQnaAnswerImage,
@@ -84,6 +83,7 @@ function QnaAnswerImageDialog({
 
 /**
  * 질의응답 상세 하단의 답변 목록과 답변 작성 영역을 렌더링한다.
+ * 답변 본문은 일반 텍스트로 작성·저장되므로 HTML로 해석하지 않고 꺾쇠와 줄바꿈을 원문 그대로 표시한다.
  */
 export default function QnaAnswersSection({
   qnaId,
@@ -240,12 +240,9 @@ export default function QnaAnswersSection({
                 ) : null}
               </div>
 
-              <div
-                className="mt-3 text-[15px] leading-[1.7] text-white-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_p+p]:mt-3 [&_ul]:list-disc [&_ul]:pl-6"
-                dangerouslySetInnerHTML={{
-                  __html: getRenderableCommonSpaceQnaHtml(answer.content),
-                }}
-              />
+              <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-[1.7] text-white-1">
+                {answer.content}
+              </p>
 
               {answer.images.length > 0 ? (
                 <div className="mt-4 flex flex-wrap gap-3">

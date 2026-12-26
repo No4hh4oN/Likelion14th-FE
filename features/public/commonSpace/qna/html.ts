@@ -182,6 +182,26 @@ function isCommonSpaceQnaPlainText(value: string) {
 }
 
 /**
+ * 질문 편집기가 태그 없는 한 줄 본문을 innerHTML로 직렬화하며 바꾼 문자를 입력 글자로 되돌린다.
+ * 되돌리지 않으면 이후 이스케이프가 한 번 더 적용되어 화면에 `&lt;` 같은 표기가 그대로 보인다.
+ *
+ * @param value 태그가 없는 질문 본문
+ * @returns 직렬화된 본문이면 입력 글자, 꺾쇠나 단독 앰퍼샌드가 있는 일반 텍스트면 원본 값
+ */
+function decodeCommonSpaceQnaSerializedText(value: string) {
+  // innerHTML은 텍스트의 &, <, >를 항상 이스케이프하므로 하나라도 그대로 있으면 직렬화된 값이 아니다.
+  if (/[<>]|&(?!(?:amp|lt|gt|nbsp);)/.test(value)) {
+    return value;
+  }
+
+  return value
+    .replaceAll("&nbsp;", "\u00a0")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+/**
  * DOM 노드 하나를 허용된 HTML 구조로 정규화한다.
  */
 function sanitizeCommonSpaceQnaNode(node: Node, document: Document) {
@@ -267,7 +287,8 @@ function sanitizeCommonSpaceQnaNode(node: Node, document: Document) {
 }
 
 /**
- * 질문/답변 HTML을 저장 가능한 안전한 구조로 정규화한다.
+ * 질문 HTML을 저장 가능한 안전한 구조로 정규화한다.
+ * 태그 형태의 문자열을 제거할 수 있으므로 일반 텍스트인 답변 본문에는 사용하지 않는다.
  */
 export function normalizeCommonSpaceQnaHtml(value: string) {
   const normalizedValue = value.trim();
@@ -277,7 +298,9 @@ export function normalizeCommonSpaceQnaHtml(value: string) {
   }
 
   const htmlValue = isCommonSpaceQnaPlainText(normalizedValue)
-    ? createCommonSpaceQnaHtmlFromPlainText(normalizedValue)
+    ? createCommonSpaceQnaHtmlFromPlainText(
+        decodeCommonSpaceQnaSerializedText(normalizedValue),
+      )
     : normalizedValue;
 
   if (typeof DOMParser === "undefined") {
@@ -325,7 +348,7 @@ export function extractCommonSpaceQnaTextContent(value: string) {
 }
 
 /**
- * 화면 렌더링 전에 질문/답변 본문을 HTML 기준으로 정규화한다.
+ * 화면 렌더링 전에 질문 본문을 HTML 기준으로 정규화한다.
  */
 export function getRenderableCommonSpaceQnaHtml(value: string) {
   return normalizeCommonSpaceQnaHtml(value);
