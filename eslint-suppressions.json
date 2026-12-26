@@ -24,11 +24,6 @@
       "count": 4
     }
   },
-  "features/admin/staffTasks/CalendarManageSection.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "features/admin/staffTasks/NoticeDetailPage.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
@@ -84,7 +79,7 @@
   },
   "features/public/mypage/sections/MyCalendarSection.tsx": {
     "react-hooks/set-state-in-effect": {
-      "count": 2
+      "count": 1
     }
   }
 }

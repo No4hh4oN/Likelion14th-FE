@@ -1,28 +1,21 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import {
-  createCalendarEvent,
-  deleteCalendarEvent,
-  getCalendarEventDetail,
-  getCalendarEvents,
-  getProjectList,
-  updateCalendarEvent,
-} from "../api";
+import Link from "next/link";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { canAccessAdmin } from "@/features/admin/permissions";
+import { getMyInfo } from "@/features/public/api";
+import { getSessionKey, subscribeAuthChange } from "@/lib/axios";
+import { getCalendarEvents, getProjectList } from "../api";
 import {
   buildCalendarCells,
   buildCalendarRange,
-  formatDateTimeInputValue,
-  formatDateTimeLabel,
   formatDateTimeRangeLabel,
   formatDday,
   formatMonthDay,
   formatYearMonthLabel,
   getDateKeysBetween,
-  isOverlappingDisplayMonth,
   moveDisplayMonth,
   parseCalendarDateParts,
-  toApiDateTimeValue,
   toDateKey,
   toDaySerial,
   toKstDateParts,
@@ -43,15 +36,6 @@ import type {
 const MAX_EVENT_LIST_SIZE = 5;
 const MAX_CALENDAR_TOOLTIP_ITEMS = 2;
 
-/** 일정 생성 및 수정에 사용할 트랙 옵션 목록입니다. */
-const CALENDAR_TRACK_OPTIONS: { value: CalendarTrack; label: string }[] = [
-  { value: "FRONTEND", label: "FRONTEND" },
-  { value: "BACKEND", label: "BACKEND" },
-  { value: "AI_ML", label: "AI_ML" },
-  { value: "PM_DESIGN", label: "PM_DESIGN" },
-  { value: "COMMON", label: "COMMON" },
-];
-
 /** 운영진이 목록을 좁혀 볼 때 사용할 필터 옵션 목록입니다. */
 const STAFF_TRACK_FILTER_OPTIONS: {
   value: CalendarTrackFilter;
@@ -64,14 +48,6 @@ const STAFF_TRACK_FILTER_OPTIONS: {
   { value: "PM_DESIGN", label: "PM_DESIGN" },
   { value: "COMMON", label: "COMMON" },
 ];
-
-type ScheduleFormState = {
-  title: string;
-  content: string;
-  track: CalendarTrack;
-  startAt: string;
-  endAt: string;
-};
 
 type ScheduleEventItem = {
   id: number;
@@ -102,12 +78,6 @@ type TodayEventItem = {
   title: string;
   subtitle: string;
   sortTimestamp: number;
-};
-
-type SelectedScheduleMeta = {
-  status: string;
-  createdAt: string;
-  updatedAt: string;
 };
 
 type MyCalendarSectionProps = {
@@ -183,36 +153,6 @@ function resolveDefaultCalendarFilter(user: MyPageUser): CalendarTrackFilter {
 }
 
 /**
- * 일정 생성 폼의 기본 트랙 값을 계산합니다.
- */
-function resolveDefaultFormTrack(
-  user: MyPageUser,
-  filter: CalendarTrackFilter,
-): CalendarTrack {
-  if (filter !== "ALL") {
-    return filter;
-  }
-
-  return resolveUserCalendarTrack(user) ?? "COMMON";
-}
-
-/**
- * 새 일정 작성 시 사용할 기본 폼 값을 생성합니다.
- */
-function buildDefaultScheduleFormState(
-  track: CalendarTrack,
-  todayDateKey: string,
-): ScheduleFormState {
-  return {
-    title: "",
-    content: "",
-    track,
-    startAt: `${todayDateKey}T18:00`,
-    endAt: `${todayDateKey}T20:00`,
-  };
-}
-
-/**
  * 캘린더 목록 응답을 화면 표시용 일정 구조로 변환합니다.
  */
 function mapCalendarSummaryToScheduleEvent(
@@ -265,6 +205,52 @@ function mapProjectToHomeworkEvent(
   };
 }
 
+/**
+ * 관리자 화면에 접근할 수 있는 사용자에게만 관리자 일정 화면 이동 링크를 표시합니다.
+ * 권한 확인 결과가 다른 세션에 남지 않도록 호출자는 세션 키를 `key`로 지정하고, 로그아웃 상태에서는 렌더링하지 않아야 합니다.
+ */
+function AdminCalendarLink() {
+  /** 이 세션의 관리자 화면 접근 권한입니다. 확인하기 전이나 확인하지 못했으면 false입니다. */
+  const [isAllowed, setIsAllowed] = useState(false);
+
+  useEffect(() => {
+    /** 확인 중 세션이 바뀌거나 화면을 떠나면 false가 되어 늦은 응답을 무시합니다. */
+    let isCurrent = true;
+
+    // 화면용 역할(user.role)은 활동 중인 역할 하나만 담으므로, 관리자 화면과 같은 기준으로 권한을 확인합니다.
+    getMyInfo()
+      .then((profile) => {
+        if (isCurrent) {
+          setIsAllowed(canAccessAdmin(profile));
+        }
+      })
+      .catch(() => {
+        // 권한을 확인하지 못하면 링크를 숨긴 채로 둡니다. 달력 조회에는 영향을 주지 않습니다.
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  if (!isAllowed) {
+    return null;
+  }
+
+  return (
+    <Link
+      href="/admin/staff-tasks/calendar"
+      className="rounded-md border border-white/10 bg-[#363944] px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-[#414451]"
+    >
+      관리자 일정 관리
+    </Link>
+  );
+}
+
+/**
+ * 마이페이지에서 캘린더 일정과 과제 마감일을 조회하는 영역입니다.
+ * 일정 등록·수정·삭제는 관리자 일정 화면에서만 하며, 관리자 화면에 접근할 수 있는 사용자에게만 이동 링크를 표시합니다.
+ */
 export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   const isStaff = user.role === "운영진";
   const todayParts = useMemo(() => toKstDateParts(new Date()), []);
@@ -284,7 +270,12 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   const [scheduleErrorMessage, setScheduleErrorMessage] = useState("");
   const [isHomeworkLoading, setIsHomeworkLoading] = useState(true);
   const [homeworkErrorMessage, setHomeworkErrorMessage] = useState("");
-  const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
+  /** 현재 세션 키입니다. 로그아웃 상태이거나 저장소를 읽을 수 없는 서버 렌더링 중에는 null입니다. */
+  const sessionKey = useSyncExternalStore(
+    subscribeAuthChange,
+    getSessionKey,
+    () => null,
+  );
 
   const resolvedDefaultCalendarFilter = useMemo(
     () => resolveDefaultCalendarFilter(user),
@@ -293,25 +284,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   const resolvedUserCalendarTrack = useMemo(
     () => resolveUserCalendarTrack(user),
     [user],
-  );
-  const initialFormTrack = useMemo(
-    () => resolveDefaultFormTrack(user, resolvedDefaultCalendarFilter),
-    [resolvedDefaultCalendarFilter, user],
-  );
-  const [formState, setFormState] = useState<ScheduleFormState>(() =>
-    buildDefaultScheduleFormState(initialFormTrack, todayDateKey),
-  );
-  const [editingEventId, setEditingEventId] = useState<number | null>(null);
-  const [selectedScheduleMeta, setSelectedScheduleMeta] =
-    useState<SelectedScheduleMeta | null>(null);
-  const [isDetailLoading, setIsDetailLoading] = useState(false);
-  const [isMutating, setIsMutating] = useState(false);
-  const [managementErrorMessage, setManagementErrorMessage] = useState("");
-  const [managementSuccessMessage, setManagementSuccessMessage] = useState("");
-
-  const defaultFormTrack = useMemo(
-    () => resolveDefaultFormTrack(user, calendarTrackFilter),
-    [calendarTrackFilter, user],
   );
   const calendarRange = useMemo(
     () => buildCalendarRange(displayMonth, todayParts),
@@ -322,38 +294,9 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     [calendarTrackFilter],
   );
 
-  /**
-   * 일정 생성 폼을 기본 상태로 되돌립니다.
-   */
-  const resetScheduleForm = useCallback(() => {
-    setEditingEventId(null);
-    setSelectedScheduleMeta(null);
-    setFormState(buildDefaultScheduleFormState(defaultFormTrack, todayDateKey));
-    setManagementErrorMessage("");
-    setManagementSuccessMessage("");
-  }, [defaultFormTrack, todayDateKey]);
-
-  /**
-   * 캘린더 목록을 다시 조회하도록 갱신 키를 올립니다.
-   */
-  const refreshCalendar = useCallback(() => {
-    setCalendarRefreshKey((prev) => prev + 1);
-  }, []);
-
   useEffect(() => {
     setCalendarTrackFilter(resolvedDefaultCalendarFilter);
   }, [resolvedDefaultCalendarFilter]);
-
-  useEffect(() => {
-    if (editingEventId !== null) {
-      return;
-    }
-
-    setFormState((prev) => ({
-      ...prev,
-      track: defaultFormTrack,
-    }));
-  }, [defaultFormTrack, editingEventId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -400,12 +343,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     return () => {
       isMounted = false;
     };
-  }, [
-    calendarQueryTrack,
-    calendarRange.from,
-    calendarRange.to,
-    calendarRefreshKey,
-  ]);
+  }, [calendarQueryTrack, calendarRange.from, calendarRange.to]);
 
   useEffect(() => {
     let isMounted = true;
@@ -480,15 +418,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
       isMounted = false;
     };
   }, [resolvedUserCalendarTrack]);
-
-  const canSubmitScheduleForm = useMemo(
-    () =>
-      formState.title.trim().length > 0 &&
-      formState.content.trim().length > 0 &&
-      formState.startAt.trim().length > 0 &&
-      formState.endAt.trim().length > 0,
-    [formState.content, formState.endAt, formState.startAt, formState.title],
-  );
 
   const scheduleItemsByDateKey = useMemo(() => {
     const groupedItems = new Map<string, ScheduleEventItem[]>();
@@ -601,147 +530,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     [homeworkItems, todayDaySerial],
   );
 
-  const displayMonthScheduleEvents = useMemo(
-    () =>
-      scheduleItems.filter((item) =>
-        isOverlappingDisplayMonth(
-          item.startDaySerial,
-          item.endDaySerial,
-          displayMonth,
-        ),
-      ),
-    [displayMonth, scheduleItems],
-  );
-
-  /**
-   * 선택한 일정을 상세 조회해 수정 폼에 주입합니다.
-   * @param eventId 수정할 일정 Id
-   */
-  const handleStartEdit = async (eventId: number) => {
-    if (!isStaff || isMutating) {
-      return;
-    }
-
-    setIsDetailLoading(true);
-    setManagementErrorMessage("");
-    setManagementSuccessMessage("");
-
-    try {
-      const response = await getCalendarEventDetail(eventId);
-
-      setEditingEventId(response.id);
-      setSelectedScheduleMeta({
-        status: response.status,
-        createdAt: response.createdAt,
-        updatedAt: response.updatedAt,
-      });
-      setFormState({
-        title: response.title,
-        content: response.content,
-        track: isCalendarTrack(response.track)
-          ? response.track
-          : defaultFormTrack,
-        startAt: formatDateTimeInputValue(response.startAt),
-        endAt: formatDateTimeInputValue(response.endAt),
-      });
-    } catch {
-      setManagementErrorMessage(
-        "일정 상세를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsDetailLoading(false);
-    }
-  };
-
-  /**
-   * 일정 생성 또는 수정 요청을 처리합니다.
-   */
-  const handleSubmitSchedule = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-
-    if (!isStaff || isMutating || !canSubmitScheduleForm) {
-      return;
-    }
-
-    const normalizedStartAt = toApiDateTimeValue(formState.startAt);
-    const normalizedEndAt = toApiDateTimeValue(formState.endAt);
-
-    if (normalizedStartAt > normalizedEndAt) {
-      setManagementErrorMessage("종료 일시는 시작 일시보다 빠를 수 없습니다.");
-      setManagementSuccessMessage("");
-      return;
-    }
-
-    setIsMutating(true);
-    setManagementErrorMessage("");
-    setManagementSuccessMessage("");
-
-    try {
-      const payload = {
-        title: formState.title.trim(),
-        content: formState.content.trim(),
-        track: formState.track,
-        startAt: normalizedStartAt,
-        endAt: normalizedEndAt,
-      };
-
-      const response =
-        editingEventId === null
-          ? await createCalendarEvent(payload)
-          : await updateCalendarEvent(editingEventId, payload);
-
-      const nextSuccessMessage =
-        response.result ||
-        (editingEventId === null
-          ? "일정을 생성했습니다."
-          : "일정을 수정했습니다.");
-      resetScheduleForm();
-      setManagementSuccessMessage(nextSuccessMessage);
-      refreshCalendar();
-    } catch {
-      setManagementErrorMessage(
-        editingEventId === null
-          ? "일정 생성에 실패했습니다."
-          : "일정 수정에 실패했습니다.",
-      );
-    } finally {
-      setIsMutating(false);
-    }
-  };
-
-  /**
-   * 선택한 일정을 삭제하고 목록을 새로고침합니다.
-   * @param eventId 삭제할 일정 Id
-   */
-  const handleDeleteSchedule = async (eventId: number) => {
-    if (
-      !isStaff ||
-      isMutating ||
-      !confirm("이 일정을 삭제할까요? 삭제 후에는 목록에서 숨겨집니다.")
-    ) {
-      return;
-    }
-
-    setIsMutating(true);
-    setManagementErrorMessage("");
-    setManagementSuccessMessage("");
-
-    try {
-      const response = await deleteCalendarEvent(eventId);
-
-      if (editingEventId === eventId) {
-        resetScheduleForm();
-      }
-
-      setManagementSuccessMessage(response.result || "일정을 삭제했습니다.");
-      refreshCalendar();
-    } catch {
-      setManagementErrorMessage("일정 삭제에 실패했습니다.");
-    } finally {
-      setIsMutating(false);
-    }
-  };
-
   return (
     <div className="space-y-8">
       <section>
@@ -752,30 +540,34 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
             </h3>
           </div>
 
-          {isStaff ? (
-            <label className="flex items-center gap-2 text-[12px] text-white/70">
-              <span>표시 트랙</span>
-              <select
-                value={calendarTrackFilter}
-                onChange={(event) =>
-                  setCalendarTrackFilter(
-                    event.target.value as CalendarTrackFilter,
-                  )
-                }
-                className="h-10 rounded-md border border-white/10 bg-[#363944] px-3 text-[12px] text-white outline-none"
-              >
-                {STAFF_TRACK_FILTER_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p className="text-[12px] text-white/55">
-              {getTrackLabel(calendarTrackFilter)}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {sessionKey ? <AdminCalendarLink key={sessionKey} /> : null}
+
+            {isStaff ? (
+              <label className="flex items-center gap-2 text-[12px] text-white/70">
+                <span>표시 트랙</span>
+                <select
+                  value={calendarTrackFilter}
+                  onChange={(event) =>
+                    setCalendarTrackFilter(
+                      event.target.value as CalendarTrackFilter,
+                    )
+                  }
+                  className="h-10 rounded-md border border-white/10 bg-[#363944] px-3 text-[12px] text-white outline-none"
+                >
+                  {STAFF_TRACK_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="text-[12px] text-white/55">
+                {getTrackLabel(calendarTrackFilter)}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -1113,285 +905,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
           </div>
         </div>
       </section>
-
-      {isStaff ? (
-        <section>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 className="text-[24px] font-bold text-white">
-                운영진 일정 관리
-              </h3>
-              <p className="mt-1 text-[12px] text-white/55">
-                현재 월 일정 목록을 보면서 새 일정을 생성하거나 기존 일정을
-                수정할 수 있습니다.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={refreshCalendar}
-              className="rounded-md border border-white/10 bg-[#363944] px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-[#414451]"
-            >
-              목록 새로고침
-            </button>
-          </div>
-
-          <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-            <form
-              onSubmit={handleSubmitSchedule}
-              className="rounded-[8px] border border-white/10 bg-[#363944] p-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h4 className="text-[18px] font-semibold text-white">
-                    {editingEventId === null
-                      ? "일정 생성"
-                      : `일정 수정 #${editingEventId}`}
-                  </h4>
-                  <p className="mt-1 text-[12px] text-white/55">
-                    트랙, 시간, 설명을 입력해 마이페이지 캘린더에 반영합니다.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={resetScheduleForm}
-                  disabled={isMutating || isDetailLoading}
-                  className="rounded-md border border-white/10 bg-[#414451] px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-60"
-                >
-                  새 일정 작성
-                </button>
-              </div>
-
-              {managementErrorMessage ? (
-                <p className="mt-3 text-[12px] text-[#ff9ea8]">
-                  {managementErrorMessage}
-                </p>
-              ) : null}
-              {managementSuccessMessage ? (
-                <p className="mt-3 text-[12px] text-[#8fd3ff]">
-                  {managementSuccessMessage}
-                </p>
-              ) : null}
-              {isDetailLoading ? (
-                <p className="mt-3 text-[12px] text-white/70">
-                  일정 상세를 불러오는 중입니다.
-                </p>
-              ) : null}
-
-              <div className="mt-4 grid gap-3 md:grid-cols-2">
-                <select
-                  value={formState.track}
-                  onChange={(event) =>
-                    setFormState((prev) => ({
-                      ...prev,
-                      track: event.target.value as CalendarTrack,
-                    }))
-                  }
-                  disabled={isMutating || isDetailLoading}
-                  className="h-11 rounded-md border border-white/10 bg-[#2d3037] px-3 text-sm text-white outline-none disabled:opacity-60"
-                >
-                  {CALENDAR_TRACK_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex items-center rounded-md border border-white/10 bg-[#2d3037] px-3 text-[12px] text-white/55">
-                  현재 보기: {getTrackLabel(calendarTrackFilter)}
-                </div>
-              </div>
-
-              <input
-                value={formState.title}
-                onChange={(event) =>
-                  setFormState((prev) => ({
-                    ...prev,
-                    title: event.target.value,
-                  }))
-                }
-                disabled={isMutating || isDetailLoading}
-                placeholder="일정 제목"
-                className="mt-3 h-11 w-full rounded-md border border-white/10 bg-[#2d3037] px-3 text-sm text-white outline-none disabled:opacity-60"
-              />
-
-              <textarea
-                value={formState.content}
-                onChange={(event) =>
-                  setFormState((prev) => ({
-                    ...prev,
-                    content: event.target.value,
-                  }))
-                }
-                disabled={isMutating || isDetailLoading}
-                rows={5}
-                placeholder="일정 설명"
-                className="mt-3 w-full rounded-md border border-white/10 bg-[#2d3037] p-3 text-sm text-white outline-none disabled:opacity-60"
-              />
-
-              <div className="mt-3 grid gap-3 md:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="block text-[12px] text-white/60">
-                    시작 일시
-                  </span>
-                  <input
-                    type="datetime-local"
-                    value={formState.startAt}
-                    onChange={(event) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        startAt: event.target.value,
-                      }))
-                    }
-                    disabled={isMutating || isDetailLoading}
-                    className="h-11 w-full rounded-md border border-white/10 bg-[#2d3037] px-3 text-sm text-white outline-none disabled:opacity-60"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="block text-[12px] text-white/60">
-                    종료 일시
-                  </span>
-                  <input
-                    type="datetime-local"
-                    value={formState.endAt}
-                    onChange={(event) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        endAt: event.target.value,
-                      }))
-                    }
-                    disabled={isMutating || isDetailLoading}
-                    className="h-11 w-full rounded-md border border-white/10 bg-[#2d3037] px-3 text-sm text-white outline-none disabled:opacity-60"
-                  />
-                </label>
-              </div>
-
-              {selectedScheduleMeta ? (
-                <p className="mt-3 text-[12px] text-white/55">
-                  상태: {selectedScheduleMeta.status} | 생성:{" "}
-                  {formatDateTimeLabel(selectedScheduleMeta.createdAt)} | 수정:{" "}
-                  {formatDateTimeLabel(selectedScheduleMeta.updatedAt)}
-                </p>
-              ) : null}
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  type="submit"
-                  disabled={
-                    isMutating || isDetailLoading || !canSubmitScheduleForm
-                  }
-                  className="rounded-lg bg-main-1 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                >
-                  {isMutating
-                    ? "처리 중..."
-                    : editingEventId === null
-                      ? "일정 생성"
-                      : "일정 수정"}
-                </button>
-
-                {editingEventId !== null ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteSchedule(editingEventId)}
-                    disabled={isMutating || isDetailLoading}
-                    className="rounded-lg bg-[#a63f4a] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                  >
-                    일정 삭제
-                  </button>
-                ) : null}
-              </div>
-            </form>
-
-            <section className="rounded-[8px] border border-white/10 bg-[#363944] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h4 className="text-[18px] font-semibold text-white">
-                    {formatYearMonthLabel(displayMonth)} 일정 목록
-                  </h4>
-                  <p className="mt-1 text-[12px] text-white/55">
-                    {getTrackLabel(calendarTrackFilter)} ·{" "}
-                    {displayMonthScheduleEvents.length.toLocaleString("ko-KR")}
-                    건
-                  </p>
-                </div>
-              </div>
-
-              {isScheduleLoading ? (
-                <p className="mt-4 text-[13px] text-white/70">
-                  일정 목록을 불러오는 중입니다.
-                </p>
-              ) : scheduleErrorMessage ? (
-                <p className="mt-4 text-[13px] text-[#ff9ea8]">
-                  {scheduleErrorMessage}
-                </p>
-              ) : displayMonthScheduleEvents.length === 0 ? (
-                <p className="mt-4 text-[13px] text-white/70">
-                  이 달에는 등록된 일정이 없습니다.
-                </p>
-              ) : (
-                <ul className="mt-4 space-y-2">
-                  {displayMonthScheduleEvents.map((eventItem) => (
-                    <li
-                      key={eventItem.id}
-                      className={`rounded-[8px] border px-3 py-3 ${
-                        editingEventId === eventItem.id
-                          ? "border-main-1 bg-main-1/10"
-                          : "border-white/10 bg-[#2d3037]"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getTrackBadgeClassName(
-                                eventItem.track,
-                              )}`}
-                            >
-                              {getTrackLabel(eventItem.track)}
-                            </span>
-                            <span className="text-[11px] text-white/55">
-                              {formatDateTimeRangeLabel(
-                                eventItem.startAt,
-                                eventItem.endAt,
-                              )}
-                            </span>
-                          </div>
-                          <p className="mt-2 font-semibold text-white">
-                            {eventItem.title}
-                          </p>
-                          <p className="mt-1 whitespace-pre-wrap text-[12px] text-white/70">
-                            {eventItem.content}
-                          </p>
-                        </div>
-
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleStartEdit(eventItem.id)}
-                            disabled={isMutating}
-                            className="rounded-md border border-white/10 bg-[#414451] px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-60"
-                          >
-                            수정 불러오기
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleDeleteSchedule(eventItem.id)
-                            }
-                            disabled={isMutating}
-                            className="rounded-md bg-[#a63f4a] px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-60"
-                          >
-                            삭제
-                          </button>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-        </section>
-      ) : null}
     </div>
   );
 }
