@@ -274,6 +274,7 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
         }
 
         setPostItems([]);
+        setPostPage(1);
         setPostsErrorMessage(
           "게시글을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.",
         );
@@ -291,6 +292,7 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
     };
   }, [user.name]);
 
+  /** 내가 쓴 글의 전체 페이지 수입니다. 글이 없어도 1입니다. */
   const totalPostPages = useMemo(
     () => Math.max(1, Math.ceil(postItems.length / POSTS_PAGE_SIZE)),
     [postItems.length],
@@ -299,11 +301,13 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
   /** 실제로 존재하는 페이지 안으로 맞춘 현재 페이지입니다. */
   const currentPostPage = Math.min(postPage, totalPostPages);
 
+  /** 현재 페이지에 표시할 글 목록입니다. */
   const pagedPostItems = useMemo(() => {
     const startIndex = (currentPostPage - 1) * POSTS_PAGE_SIZE;
     return postItems.slice(startIndex, startIndex + POSTS_PAGE_SIZE);
   }, [currentPostPage, postItems]);
 
+  /** 페이지 이동 버튼에 표시할 번호와 생략 표시입니다. */
   const postPageTokens = useMemo(
     () => buildPostPageTokens(currentPostPage, totalPostPages),
     [currentPostPage, totalPostPages],

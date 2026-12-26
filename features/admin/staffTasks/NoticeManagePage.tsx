@@ -106,18 +106,25 @@ export default function NoticeManagePage() {
       });
   }, [category, page, part, setError, setIsLoading]);
 
+  /**
+   * 현재 페이지와 필터로 조회하는 함수입니다.
+   * 생성 요청을 기다리는 동안 페이지와 필터가 바뀌어도, 재조회가 요청 당시의 페이지와 필터로 되돌아가지 않게 합니다.
+   */
+  const latestFetchRef = useRef(fetchNotices);
+
   useEffect(() => {
+    latestFetchRef.current = fetchNotices;
     void fetchNotices();
     return () => {
       requestSequenceRef.current += 1;
     };
   }, [fetchNotices]);
 
-  /** 이전 오류를 지우고 현재 조건으로 공지 목록을 다시 조회합니다. */
+  /** 이전 오류를 지우고, 호출 시점의 페이지와 필터로 공지 목록을 다시 조회합니다. */
   const load = async () => {
     setIsLoading(true);
     setError("");
-    await fetchNotices();
+    await latestFetchRef.current();
   };
 
   const canCreate = useMemo(

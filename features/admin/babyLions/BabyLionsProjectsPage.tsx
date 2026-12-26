@@ -90,18 +90,25 @@ export default function BabyLionsProjectsPage() {
       });
   }, [setError, setIsLoading, trackFilter]);
 
+  /**
+   * 현재 필터로 조회하는 함수입니다.
+   * 생성 요청을 기다리는 동안 필터가 바뀌어도, 재조회가 요청 당시의 필터로 되돌아가지 않게 합니다.
+   */
+  const latestFetchRef = useRef(fetchProjects);
+
   useEffect(() => {
+    latestFetchRef.current = fetchProjects;
     void fetchProjects();
     return () => {
       requestSequenceRef.current += 1;
     };
   }, [fetchProjects]);
 
-  /** 이전 안내를 지우고 과제 목록을 다시 조회합니다. */
+  /** 이전 안내를 지우고, 호출 시점에 선택된 필터로 과제 목록을 다시 조회합니다. */
   const loadProjects = async () => {
     setIsLoading(true);
     setError("");
-    await fetchProjects();
+    await latestFetchRef.current();
   };
 
   const canCreate = useMemo(() => {

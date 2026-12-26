@@ -132,6 +132,16 @@ function isOngoingAssignment(
 }
 
 /**
+ * 지난 과제를 모두 표시하는 데 필요한 페이지 수를 계산합니다.
+ *
+ * @param pastAssignmentCount 지난 과제 수
+ * @returns 페이지 수. 과제가 없어도 1입니다.
+ */
+function getPastAssignmentPageCount(pastAssignmentCount: number) {
+  return Math.max(1, Math.ceil(pastAssignmentCount / PAST_ASSIGNMENT_PAGE_SIZE));
+}
+
+/**
  * 진행 중인 과제는 마감이 가까운 순으로 먼저, 지난 과제는 최근에 끝난 순으로 정렬합니다.
  *
  * @param items 정렬할 과제 목록
@@ -480,6 +490,7 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
   /**
    * 표를 유지한 채 과제와 제출 상태를 다시 조회합니다.
    * 목록 조회가 실패한 파트의 과제는 표에서 사라지지 않도록 이전 값을 유지합니다.
+   * 과제가 줄면 선택한 페이지도 마지막 페이지로 옮겨, 이후 다시 늘어도 보던 페이지를 유지합니다.
    */
   async function handleRetrySubmissionStatus() {
     const requestSequence = ++requestSequenceRef.current;
@@ -493,11 +504,16 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
       return;
     }
 
-    setAssignmentItems((previousItems) =>
-      mergeAssignments(
-        failureCount > 0 ? [...previousItems, ...items] : items,
-      ),
+    /** 표에 반영할 과제입니다. 순번이 같으면 조회하는 동안 목록이 바뀌지 않았으므로 assignmentItems가 최신입니다. */
+    const nextItems = mergeAssignments(
+      failureCount > 0 ? [...assignmentItems, ...items] : items,
     );
+    /** 새 목록에서 이동할 수 있는 지난 과제의 마지막 페이지입니다. */
+    const lastPage = getPastAssignmentPageCount(
+      nextItems.filter((item) => !isOngoingAssignment(item)).length,
+    );
+    setAssignmentItems(nextItems);
+    setPastAssignmentPage((page) => Math.min(page, lastPage));
   }
 
   /**
@@ -565,10 +581,7 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
   /**
    * 지난 과제 총 페이지 수입니다.
    */
-  const totalPastAssignmentPages = useMemo(
-    () => Math.max(1, Math.ceil(pastRows.length / PAST_ASSIGNMENT_PAGE_SIZE)),
-    [pastRows.length],
-  );
+  const totalPastAssignmentPages = getPastAssignmentPageCount(pastRows.length);
 
   /**
    * 실제로 존재하는 페이지 안으로 맞춘 지난 과제 현재 페이지입니다.

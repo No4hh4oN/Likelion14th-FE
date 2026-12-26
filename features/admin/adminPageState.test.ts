@@ -32,11 +32,23 @@ const navigation = vi.hoisted(() => {
   /** 주소 변경을 기다리는 화면 구독자입니다. */
   const listeners = new Set<() => void>();
   return {
+    /** 화면이 읽을 현재 쿼리를 반환합니다. 주소가 바뀌기 전에는 참조가 유지됩니다. */
     getParams: () => params,
+    /**
+     * 주소 변경을 구독합니다.
+     *
+     * @param listener 주소가 바뀔 때 실행할 함수
+     * @returns 구독을 해제하는 함수
+     */
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    /**
+     * 이력을 남기지 않고 주소를 바꾼 뒤 구독자에게 알립니다.
+     *
+     * @param href 이동할 주소. 쿼리만 사용합니다.
+     */
     replace(href: string) {
       params = new URLSearchParams(href.split("?")[1] ?? "");
       listeners.forEach((listener) => listener());
@@ -267,9 +279,12 @@ describe("과제 목록", () => {
     expect(text()).not.toContain(LOADING);
   });
 
-  it("과제를 생성하면 목록 재조회가 끝날 때까지 생성 버튼을 잠근다", async () => {
-    responses["GET /projects"] = () => [];
-    await render(createElement(BabyLionsProjectsPage));
+  /**
+   * 새 과제 폼을 채워 제출합니다.
+   *
+   * @returns 제출한 생성 버튼
+   */
+  async function submitProject() {
     const [title, start, end] = container.querySelectorAll<HTMLInputElement>(
       "form input:not([type=file])",
     );
@@ -277,12 +292,42 @@ describe("과제 목록", () => {
     await change(start, "2027-03-01T00:00");
     await change(end, "2027-03-02T00:00");
     await change(container.querySelector("form textarea")!, "설명");
-
-    responses["POST /projects"] = () => "생성 완료";
-    const finish = defer("GET /projects");
     const submit = container.querySelector<HTMLButtonElement>("form button[type=submit]")!;
     await act(async () => submit.click());
     await flush();
+    return submit;
+  }
+
+  it("과제를 생성하는 동안 필터를 바꾸면 이전 필터가 아닌 현재 필터의 목록을 다시 조회해 표시한다", async () => {
+    responses["GET /projects"] = () => createList("전체 과제");
+    await render(createElement(BabyLionsProjectsPage));
+    const finishCreate = defer("POST /projects");
+    const submit = await submitProject();
+    const finishBackend = defer("GET /projects?track=BACKEND");
+    await change(findSelect("ALL"), "BACKEND");
+    await finishCreate("생성 완료");
+    expect(text()).toContain("생성 완료");
+    expect(submit.disabled).toBe(true);
+
+    await finishBackend(createList("백엔드 과제"));
+    expect(findSelect("ALL").value).toBe("BACKEND");
+    expect(text()).toContain("백엔드 과제");
+    expect(text()).not.toContain("전체 과제");
+    expect(text()).not.toContain(LOADING);
+    expect(submit.textContent).not.toContain("중");
+    expect(
+      request.mock.calls
+        .filter(([method]) => method === "GET")
+        .map(([, , params]) => params?.track),
+    ).toEqual([undefined, "BACKEND", "BACKEND"]);
+  });
+
+  it("과제를 생성하면 목록 재조회가 끝날 때까지 생성 버튼을 잠근다", async () => {
+    responses["GET /projects"] = () => [];
+    await render(createElement(BabyLionsProjectsPage));
+    responses["POST /projects"] = () => "생성 완료";
+    const finish = defer("GET /projects");
+    const submit = await submitProject();
     expect(submit.disabled).toBe(true);
     expect(text()).toContain("생성 완료");
     expect(text()).toContain(LOADING);
@@ -421,6 +466,40 @@ describe("공지 목록", () => {
     await finishAll(createPage("돌아온 공지"));
     expect(text()).toContain("돌아온 공지");
     expect(text()).not.toContain(LOADING);
+  });
+
+  it("공지를 작성하는 동안 페이지와 필터를 바꾸면 현재 조건의 목록을 다시 조회해 표시한다", async () => {
+    responses["GET /notice?page=0&size=10"] = () => createPage("전체 공지");
+    responses["GET /notice?page=1&size=10"] = () => createPage("둘째 페이지 공지");
+    await render(createElement(NoticeManagePage));
+    await change(container.querySelector("form input:not([type])")!, "새 공지");
+    await change(container.querySelector("form textarea")!, "본문");
+    const finishCreate = defer("POST /notice");
+    await click("게시글 작성");
+
+    await click("다음");
+    const finishFiltered = defer("GET /notice?page=0&size=10&category=SESSION_DATA");
+    await change(findSelect("SESSION_DATA"), "SESSION_DATA");
+    await finishCreate({ noticeId: 2, result: "작성 완료" });
+    expect(text()).toContain("작성 완료");
+    expect(text()).toContain("작성 중...");
+
+    await finishFiltered(createPage("세션 자료"));
+    expect(text()).toContain("세션 자료");
+    expect(text()).toContain("1 / 2");
+    expect(text()).not.toContain("전체 공지");
+    expect(text()).not.toContain(LOADING);
+    expect(text()).not.toContain("작성 중...");
+    expect(
+      request.mock.calls
+        .filter(([method]) => method === "GET")
+        .map(([, , params]) => [params.page, params.category]),
+    ).toEqual([
+      [0, undefined],
+      [1, undefined],
+      [0, "SESSION_DATA"],
+      [0, "SESSION_DATA"],
+    ]);
   });
 });
 

@@ -268,6 +268,13 @@ describe("마이페이지 목록 페이지", () => {
     await click("다시 시도");
     expect(titles()).toEqual(["지난 과제 7번"]);
     expect(findButton("2")!.className).toContain("bg-main-1");
+
+    // 과제가 다시 늘어도 사용자가 보고 있던 2페이지에서 3페이지로 튀지 않아야 합니다.
+    responses["/projects"] = () => createProjects(13);
+    await click("다시 시도");
+    expect(titles()).toHaveLength(6);
+    expect(findButton("2")!.className).toContain("bg-main-1");
+    expect(findButton("3")!.className).not.toContain("bg-main-1");
     await click("이전");
     expect(titles()).toHaveLength(6);
 
