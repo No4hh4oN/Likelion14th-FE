@@ -25,6 +25,12 @@ import {
   updateSubmittedApplication,
   uploadApplicationFile,
 } from "./api";
+import {
+  getPortfolioError,
+  isPortfolioRequiredPart,
+  portfolioErrorMessages,
+} from "./portfolioValidation";
+import SubmitConfirmDialog from "./SubmitConfirmDialog";
 import type {
   ActiveRecruitmentResponse,
   ApplicationStatus,
@@ -458,6 +464,17 @@ function ApplyPageContent() {
    */
   const [portfolioUrl, setPortfolioUrl] = useState("");
   /**
+   * 지원자가 신입생 포트폴리오 면제 대상이라고 체크했는지 여부입니다.
+   * API에 저장하는 항목이 없어 지원서를 다시 불러오면 초기화되고, 제출 전에 다시 체크해야 합니다.
+   */
+  const [isFreshmanExempt, setIsFreshmanExempt] = useState(false);
+  /**
+   * 포트폴리오 오류 안내를 표시할지 여부입니다. 제출이나 수정을 시도한 뒤부터 현재 입력값 기준으로 표시합니다.
+   */
+  const [isPortfolioErrorShown, setIsPortfolioErrorShown] = useState(false);
+  /** 포트폴리오 오류로 제출이 막혔을 때 포커스를 옮길 링크 입력란입니다. */
+  const portfolioUrlInputRef = useRef<HTMLInputElement>(null);
+  /**
    * 현재 지원서에 연결된 포트폴리오 파일 목록
    */
   const [uploadedPortfolioFiles, setUploadedPortfolioFiles] = useState<
@@ -483,6 +500,10 @@ function ApplyPageContent() {
   const [isSubmitAllowed, setIsSubmitAllowed] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  /**
+   * 최종 제출 확인 모달의 표시 여부입니다. 제출 요청이 끝날 때까지 열어 두어 제출 중 내용 변경을 막습니다.
+   */
+  const [isSubmitConfirmOpen, setIsSubmitConfirmOpen] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [replaceTargetFileId, setReplaceTargetFileId] = useState<number | null>(
     null,
@@ -572,6 +593,29 @@ function ApplyPageContent() {
   const portfolioUploadGuideText = canAddMorePortfolioFiles
     ? `PDF만 업로드 가능 (최대 ${MAX_PORTFOLIO_FILES}개, 남은 ${remainingPortfolioFileSlots}개)`
     : `최대 ${MAX_PORTFOLIO_FILES}개 업로드를 완료했습니다.`;
+  /** 포트폴리오 필수 안내와 신입생 면제 항목을 보여줄 파트인지 여부입니다. */
+  const isPortfolioRequired = isPortfolioRequiredPart(
+    partKeyToApplyPart[selectedPart],
+  );
+  /** 현재 입력값에서 제출을 막는 포트폴리오 문제입니다. 제출할 수 있으면 null입니다. */
+  const portfolioError = getPortfolioError({
+    applyPart: partKeyToApplyPart[selectedPart],
+    isFreshmanExempt,
+    portfolioUrl,
+    fileCount: portfolioFileCount,
+  });
+  /** 최종 제출 확인 모달에 표시할 포트폴리오 링크와 파일 이름입니다. 없으면 면제 여부나 `-`를 표시합니다. */
+  const portfolioSummary = [
+    portfolioUrl.trim(),
+    ...uploadedPortfolioFiles.map((file) => file.originalName),
+  ].filter(Boolean);
+  if (portfolioSummary.length === 0) {
+    portfolioSummary.push(
+      isPortfolioRequired ? "신입생으로 포트폴리오 제출 면제 대상입니다." : "-",
+    );
+  }
+  /** 화면에 표시할 포트폴리오 문제입니다. 제출을 시도하기 전에는 null입니다. */
+  const shownPortfolioError = isPortfolioErrorShown ? portfolioError : null;
 
   /**
    * 해당 순번의 조회와 그 결과로 시작한 작업을 계속 진행해도 되는지 확인합니다.
@@ -596,6 +640,8 @@ function ApplyPageContent() {
     setPartAnswers(emptyPartAnswerMap);
     setPortfolioUrl("");
     setUploadedPortfolioFiles([]);
+    setIsFreshmanExempt(false);
+    setIsPortfolioErrorShown(false);
     setReplaceTargetFileId(null);
     setActionMessage("");
     setActionErrorMessage("");
@@ -651,6 +697,7 @@ function ApplyPageContent() {
       setLoadErrorMessage("");
       setIsSaving(false);
       setIsSubmitting(false);
+      setIsSubmitConfirmOpen(false);
       setIsUploadingFile(false);
 
       await pendingWriteRef.current;
@@ -884,6 +931,8 @@ function ApplyPageContent() {
         setPartAnswers(nextPartAnswers);
         setPortfolioUrl(nextPortfolioUrl);
         setUploadedPortfolioFiles(nextUploadedPortfolioFiles);
+        setIsFreshmanExempt(false);
+        setIsPortfolioErrorShown(false);
         setApplicationId(nextApplicationId);
         setApplicationStatus(nextApplicationStatus);
         setIsEditAllowed(nextCanEditApplication);
@@ -1089,7 +1138,20 @@ function ApplyPageContent() {
   };
 
   /**
+   * 포트폴리오 문제를 포트폴리오 영역에 표시하고, 바로 고칠 수 있도록 링크 입력란으로 이동합니다.
+   */
+  const showPortfolioError = () => {
+    setActionMessage("");
+    setActionErrorMessage("");
+    setIsPortfolioErrorShown(true);
+    // 고정 헤더에 가리지 않도록 화면 가운데로 옮깁니다.
+    portfolioUrlInputRef.current?.focus({ preventScroll: true });
+    portfolioUrlInputRef.current?.scrollIntoView({ block: "center" });
+  };
+
+  /**
    * SUBMITTED 상태 지원서를 수정합니다.
+   * 제출 후 포트폴리오를 지우거나 파트를 바꿔 필수 조건을 우회하지 못하도록 최종 제출과 같은 기준으로 검증합니다.
    */
   const handleUpdateSubmitted = async () => {
     if (
@@ -1099,6 +1161,11 @@ function ApplyPageContent() {
       !activeRecruitment ||
       !isSubmitted
     ) {
+      return;
+    }
+
+    if (portfolioError) {
+      showPortfolioError();
       return;
     }
 
@@ -1122,9 +1189,9 @@ function ApplyPageContent() {
   };
 
   /**
-   * 지원서를 최종 제출합니다.
+   * 필수 답변과 포트폴리오를 검증하고, 모두 통과하면 최종 제출 확인 모달을 엽니다.
    */
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (isBusy || !canSubmitApplication || !activeRecruitment) {
       return;
     }
@@ -1139,6 +1206,26 @@ function ApplyPageContent() {
     if (hasEmptyCommonAnswer || hasEmptyPartAnswer) {
       setActionMessage("");
       setActionErrorMessage("필수 질문 답변을 모두 작성한 뒤 제출해주세요.");
+      setIsPortfolioErrorShown(true);
+      return;
+    }
+
+    if (portfolioError) {
+      showPortfolioError();
+      return;
+    }
+
+    setActionMessage("");
+    setActionErrorMessage("");
+    setIsSubmitConfirmOpen(true);
+  };
+
+  /**
+   * 확인 모달에서 확정한 지원서를 최종 제출합니다.
+   * 성공과 실패 모두 요청이 끝나면 모달을 닫아, 실패 문구를 확인하고 다시 제출할 수 있게 합니다.
+   */
+  const handleConfirmSubmit = async () => {
+    if (isBusy || !canSubmitApplication || !activeRecruitment) {
       return;
     }
 
@@ -1182,6 +1269,10 @@ function ApplyPageContent() {
         );
       },
     );
+
+    if (isCurrentLoad(loadedSequence)) {
+      setIsSubmitConfirmOpen(false);
+    }
   };
 
   /**
@@ -1672,18 +1763,57 @@ function ApplyPageContent() {
             포트폴리오 제출
           </h2>
           <div className="mt-5 space-y-5 lg:mt-7 lg:space-y-6">
+            {isPortfolioRequired && (
+              <div className="space-y-2.5 break-keep text-[14px] font-medium lg:text-[18px]">
+                <p>
+                  기획/디자인 파트는 포트폴리오 파일 또는 링크 중 1개 이상
+                  필수입니다. (단, 신입생은 제외)
+                </p>
+                <label className="flex w-fit cursor-pointer items-center gap-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-60">
+                  <input
+                    type="checkbox"
+                    checked={isFreshmanExempt}
+                    onChange={(event) =>
+                      setIsFreshmanExempt(event.target.checked)
+                    }
+                    disabled={!canEditApplication}
+                    className="h-4 w-4 shrink-0 accent-main-1 lg:h-5 lg:w-5"
+                  />
+                  신입생으로 포트폴리오 제출 면제 대상입니다.
+                </label>
+              </div>
+            )}
+
             <div className="space-y-2.5">
-              <p className="text-[16px] font-medium text-white-1 lg:text-[22px]">
+              <label
+                htmlFor="portfolio-url"
+                className="block text-[16px] font-medium text-white-1 lg:text-[22px]"
+              >
                 포트폴리오 링크
-              </p>
+              </label>
               <input
+                ref={portfolioUrlInputRef}
+                id="portfolio-url"
                 type="url"
                 value={portfolioUrl}
                 onChange={(event) => setPortfolioUrl(event.target.value)}
                 disabled={!canEditApplication}
+                aria-invalid={shownPortfolioError !== null}
+                aria-describedby={
+                  shownPortfolioError ? "portfolio-error" : undefined
+                }
                 placeholder="https:// 형태의 URL을 입력해 주세요."
                 className="w-full rounded-[10px] border border-[#62697A] bg-[#4C5262] px-3.5 py-3 text-[12px] text-white placeholder:text-[#B8BECA] focus:border-[#0B7DE2] focus:outline-none lg:px-4 lg:py-3.5 lg:text-[14px]"
               />
+              {shownPortfolioError && (
+                <p
+                  id="portfolio-error"
+                  role="alert"
+                  className="break-keep text-[12px] text-[#ff9ea8] lg:text-[16px]"
+                >
+                  {portfolioErrorMessages[shownPortfolioError]}
+                </p>
+              )}
             </div>
 
             <div className="space-y-2.5">
@@ -1808,7 +1938,10 @@ function ApplyPageContent() {
             </p>
           )}
           {actionErrorMessage && (
-            <p className="text-[12px] text-[#ff9ea8] lg:text-[16px]">
+            <p
+              role="alert"
+              className="text-[12px] text-[#ff9ea8] lg:text-[16px]"
+            >
               {actionErrorMessage}
             </p>
           )}
@@ -1821,6 +1954,16 @@ function ApplyPageContent() {
           </p>
         </div>
       </div>
+
+      {isSubmitConfirmOpen && (
+        <SubmitConfirmDialog
+          partLabel={partLabels[selectedPart]}
+          portfolioSummary={portfolioSummary}
+          isSubmitting={isSubmitting}
+          onCancel={() => setIsSubmitConfirmOpen(false)}
+          onConfirm={handleConfirmSubmit}
+        />
+      )}
     </section>
   );
 }
