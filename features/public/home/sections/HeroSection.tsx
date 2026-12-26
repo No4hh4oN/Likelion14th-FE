@@ -2,7 +2,6 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
-  parseKstDateTime,
   RECRUITMENT_NOTICE,
   type RecruitmentStatusProps,
 } from "../../useActiveRecruitment";
@@ -218,14 +217,14 @@ function formatDDayLabel(diffMs: number) {
 
 /**
  * 모바일 지원 버튼 아래에 마감까지 남은 시간을 1초마다 갱신해 표시합니다.
- * 60분 이하로 남으면 강조색을 바꾸고, 마감 시각이 없으면 표시하지 않습니다.
+ * 60분 이하로 남으면 강조색을 바꿉니다.
  *
- * @param props.endAt 활성 모집의 지원 마감 시각
+ * @param props.end 활성 모집의 지원 마감 타임스탬프(ms)
  */
-function DeadlineCountdown({ endAt }: { endAt: string }) {
+function DeadlineCountdown({ end }: { end: number }) {
   const [now, setNow] = useState(() => Date.now());
   /** 마감까지 남은 밀리초 */
-  const diffMs = parseKstDateTime(endAt) - now;
+  const diffMs = end - now;
 
   useEffect(() => {
     const timerId = window.setInterval(() => setNow(Date.now()), 1000);
@@ -234,10 +233,6 @@ function DeadlineCountdown({ endAt }: { endAt: string }) {
       window.clearInterval(timerId);
     };
   }, []);
-
-  if (Number.isNaN(diffMs)) {
-    return null;
-  }
 
   return (
     <p className="mt-[-9px] text-[16px] text-gray-3 font-normal lg:hidden">
@@ -352,7 +347,7 @@ export default function HeroSection({
                 >
                   14기 지원하기
                 </Link>
-                <DeadlineCountdown endAt={recruitmentStatus.endAt} />
+                <DeadlineCountdown end={recruitmentStatus.period.end} />
               </>
             ) : null}
             {notice ? (

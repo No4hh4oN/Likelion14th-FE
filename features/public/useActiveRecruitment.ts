@@ -6,16 +6,28 @@ import type { ActiveRecruitmentResponse } from "./home/types";
 import { isDocumentOpenPhase } from "./recruitmentPhase";
 
 /**
+ * 유효성이 확인된 서류 모집 기간입니다. 지원 가능 구간은 `start <= 현재 < end`입니다.
+ */
+export type RecruitmentPeriod = {
+  /** 모집 시작 타임스탬프(ms) */
+  start: number;
+  /** 모집 마감 타임스탬프(ms)이며, 이 시각부터는 지원할 수 없음 */
+  end: number;
+  /** 지원 가능한 마지막 순간(ms)입니다. 0시 정각 마감이 다음 날로 표시되지 않도록 날짜 표시에 사용 */
+  lastOpenAt: number;
+};
+
+/**
  * 공개 화면에서 구분해야 하는 활성 모집 상태입니다.
  *
  * - loading: 조회가 끝나지 않아 모집 여부를 아직 알 수 없음
- * - open: 서류 모집 진행 중이며, 이때만 모집 문구와 지원 버튼을 노출할 수 있음
- * - closed: 진행 중인 모집이 없거나 서류 모집 기간이 아님
+ * - open: 유효한 일정 안에서 서류 모집 진행 중이며, 이때만 모집 문구와 지원 버튼을 노출할 수 있음
+ * - closed: 진행 중인 모집이 없거나, 서류 모집 기간이 아니거나, 일정이 유효하지 않음
  * - error: 조회에 실패해 모집 여부를 단정할 수 없음
  */
 export type RecruitmentStatus =
   | { kind: "loading" }
-  | { kind: "open"; startAt: string; endAt: string }
+  | { kind: "open"; period: RecruitmentPeriod }
   | { kind: "closed" }
   | { kind: "error" };
 
@@ -57,7 +69,7 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
  * @param value 서버에서 받은 날짜 문자열
  * @returns 타임스탬프(ms), 값이 없거나 형식이 잘못되면 NaN
  */
-export function parseKstDateTime(value: string | null | undefined) {
+function parseKstDateTime(value: string | null | undefined) {
   if (!value) {
     return Number.NaN;
   }
@@ -68,17 +80,20 @@ export function parseKstDateTime(value: string | null | undefined) {
 }
 
 /**
- * 화면에 표시할 수 있는 모집 기간인지 확인해 타임스탬프로 변환합니다.
+ * 모집 일정이 유효한지 확인해 지원 가능 구간으로 변환합니다.
  *
  * @param startAt 모집 시작 시각
  * @param endAt 모집 마감 시각
- * @returns 시작/마감 타임스탬프, 일정이 없거나 순서가 뒤집혔으면 null
+ * @returns 모집 기간, 일정이 없거나 형식이 잘못됐거나 시작이 마감보다 빠르지 않으면 null
  */
-export function parseRecruitmentPeriod(startAt: string, endAt: string) {
+function parseRecruitmentPeriod(
+  startAt: string | null | undefined,
+  endAt: string | null | undefined,
+): RecruitmentPeriod | null {
   const start = parseKstDateTime(startAt);
   const end = parseKstDateTime(endAt);
 
-  return start <= end ? { start, end } : null;
+  return start < end ? { start, end, lastOpenAt: end - 1 } : null;
 }
 
 /**
@@ -108,17 +123,11 @@ export function getKstDateParts(timestamp: number) {
 /**
  * 모집 기간을 `2/27(금) - 3/12(목)` 형식으로 표시합니다.
  *
- * @param startAt 모집 시작 시각
- * @param endAt 모집 마감 시각
- * @returns 기간 문구, 표시할 수 있는 일정이 없으면 null
+ * @param period 표시할 모집 기간
+ * @returns 시작일과 지원 가능한 마지막 날로 만든 기간 문구
  */
-export function formatRecruitmentPeriod(startAt: string, endAt: string) {
-  const period = parseRecruitmentPeriod(startAt, endAt);
-  if (!period) {
-    return null;
-  }
-
-  return [period.start, period.end]
+export function formatRecruitmentPeriod(period: RecruitmentPeriod) {
+  return [period.start, period.lastOpenAt]
     .map((timestamp) => {
       const { month, day, weekday } = getKstDateParts(timestamp);
       return `${month}/${day}(${weekday})`;
@@ -128,7 +137,7 @@ export function formatRecruitmentPeriod(startAt: string, endAt: string) {
 
 /**
  * 모집 응답과 현재 시각으로 화면에 표시할 상태를 판정합니다.
- * 서버 단계가 아직 바뀌지 않았더라도 일정상 기간 밖이면 모집 중으로 보지 않습니다.
+ * 서버 단계가 DOC_OPEN이어도 일정이 유효하지 않거나 기간 밖이면 모집 중으로 보지 않습니다.
  *
  * @param recruitment 활성 모집 응답, 진행 중인 모집이 없으면 null
  * @param now 판정 기준 시각(ms)
@@ -142,13 +151,12 @@ function resolveRecruitmentStatus(
     return { kind: "closed" };
   }
 
-  const { startAt, endAt } = recruitment;
-  // 일정이 없으면 NaN 비교가 모두 false가 되어 서버 단계만으로 판정합니다.
-  if (now < parseKstDateTime(startAt) || now >= parseKstDateTime(endAt)) {
+  const period = parseRecruitmentPeriod(recruitment.startAt, recruitment.endAt);
+  if (!period || now < period.start || now >= period.end) {
     return { kind: "closed" };
   }
 
-  return { kind: "open", startAt, endAt };
+  return { kind: "open", period };
 }
 
 /**

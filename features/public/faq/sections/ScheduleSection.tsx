@@ -2,8 +2,8 @@ import clsx from "clsx";
 import {
   formatRecruitmentPeriod,
   getKstDateParts,
-  parseRecruitmentPeriod,
   RECRUITMENT_NOTICE,
+  type RecruitmentPeriod,
   type RecruitmentStatusProps,
 } from "../../useActiveRecruitment";
 
@@ -95,14 +95,14 @@ function getDayType(
 
 /**
  * 모집 기간이 걸친 주 전체를 일요일부터 토요일까지 채운 달력 데이터를 만듭니다.
+ * 0시 정각에 마감하면 지원할 수 없는 마감 당일은 강조하지 않습니다.
  *
- * @param start 모집 시작 타임스탬프(ms)
- * @param end 모집 마감 타임스탬프(ms)
+ * @param period 달력에 표시할 모집 기간
  * @returns 7의 배수 길이의 날짜 목록
  */
-function buildCalendarDays(start: number, end: number): CalendarDay[] {
-  const startDay = toKstDayIndex(start);
-  const endDay = toKstDayIndex(end);
+function buildCalendarDays(period: RecruitmentPeriod): CalendarDay[] {
+  const startDay = toKstDayIndex(period.start);
+  const endDay = toKstDayIndex(period.lastOpenAt);
   const firstDay = startDay - getWeekday(startDay);
   const lastDay = endDay + 6 - getWeekday(endDay);
 
@@ -143,23 +143,11 @@ const DesktopLeftCallout = ({ dateText }: { dateText: string }) => {
  * 활성 모집 응답의 서류 모집 기간을 달력과 문구로 표시합니다.
  * 결과 발표와 면접 일정은 응답에 없으므로 표시하지 않습니다.
  *
- * @param props.startAt 모집 시작 시각
- * @param props.endAt 모집 마감 시각
+ * @param props.period 표시할 모집 기간
  */
-const RecruitmentCalendar = ({
-  startAt,
-  endAt,
-}: {
-  startAt: string;
-  endAt: string;
-}) => {
-  const period = parseRecruitmentPeriod(startAt, endAt);
-  const dateText = formatRecruitmentPeriod(startAt, endAt);
-  if (!period || !dateText) {
-    return null;
-  }
-
-  const calendarDays = buildCalendarDays(period.start, period.end);
+const RecruitmentCalendar = ({ period }: { period: RecruitmentPeriod }) => {
+  const dateText = formatRecruitmentPeriod(period);
+  const calendarDays = buildCalendarDays(period);
   /** 기간 막대가 달력 왼쪽 끝에 닿는 첫 주에 설명을 연결하고, 없으면 첫 주에 둡니다. */
   const calloutIndex = Math.max(
     calendarDays.findIndex(
@@ -211,18 +199,10 @@ const RecruitmentCalendar = ({
 
 /**
  * FAQ 모집 일정 섹션입니다. 서류 모집 중에는 실제 모집 기간을, 그 외에는 상태 안내를 표시합니다.
- * 모집 중이어도 응답에 표시할 일정이 없으면 섹션을 노출하지 않습니다.
  *
  * @param props.recruitmentStatus FAQ 페이지가 조회한 활성 모집 상태
  */
 const ScheduleSection = ({ recruitmentStatus }: RecruitmentStatusProps) => {
-  if (
-    recruitmentStatus.kind === "open" &&
-    !parseRecruitmentPeriod(recruitmentStatus.startAt, recruitmentStatus.endAt)
-  ) {
-    return null;
-  }
-
   /** 비모집/조회 실패 상태에서 보여줄 안내 문구 */
   const notice =
     recruitmentStatus.kind === "closed" || recruitmentStatus.kind === "error"
@@ -237,10 +217,7 @@ const ScheduleSection = ({ recruitmentStatus }: RecruitmentStatusProps) => {
         </h2>
 
         {recruitmentStatus.kind === "open" ? (
-          <RecruitmentCalendar
-            startAt={recruitmentStatus.startAt}
-            endAt={recruitmentStatus.endAt}
-          />
+          <RecruitmentCalendar period={recruitmentStatus.period} />
         ) : null}
         {notice ? (
           <div className="mt-8 text-center text-background break-keep lg:mt-12">

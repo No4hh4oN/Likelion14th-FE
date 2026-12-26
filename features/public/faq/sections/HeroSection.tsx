@@ -60,13 +60,10 @@ export default function HeroSection({
     recruitmentStatus.kind === "closed" || recruitmentStatus.kind === "error"
       ? RECRUITMENT_NOTICE[recruitmentStatus.kind]
       : null;
-  /** 서류 모집 중이고 응답에 일정이 있을 때만 채워지는 기간 문구 */
+  /** 서류 모집 중일 때만 채워지는 기간 문구 */
   const periodText =
     recruitmentStatus.kind === "open"
-      ? formatRecruitmentPeriod(
-          recruitmentStatus.startAt,
-          recruitmentStatus.endAt,
-        )
+      ? formatRecruitmentPeriod(recruitmentStatus.period)
       : null;
 
   return (

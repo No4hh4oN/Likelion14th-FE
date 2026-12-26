@@ -2,25 +2,19 @@
 import Image from "next/image";
 import {
   getKstDateParts,
-  parseRecruitmentPeriod,
   RECRUITMENT_NOTICE,
+  type RecruitmentPeriod,
   type RecruitmentStatusProps,
 } from "../../useActiveRecruitment";
 
 /**
  * 모집 기간을 CTA 문맥에 맞춰 `2월 27일 ~ 3월 12일` 형식으로 표시합니다.
  *
- * @param startAt 모집 시작 시각
- * @param endAt 모집 마감 시각
- * @returns 기간 문구, 표시할 수 있는 일정이 없으면 null
+ * @param period 표시할 모집 기간
+ * @returns 시작일과 지원 가능한 마지막 날로 만든 기간 문구
  */
-function formatCtaPeriod(startAt: string, endAt: string) {
-  const period = parseRecruitmentPeriod(startAt, endAt);
-  if (!period) {
-    return null;
-  }
-
-  return [period.start, period.end]
+function formatCtaPeriod(period: RecruitmentPeriod) {
+  return [period.start, period.lastOpenAt]
     .map((timestamp) => {
       const { month, day } = getKstDateParts(timestamp);
       return `${month}월 ${day}일`;
@@ -41,10 +35,10 @@ export default function CTASection({
     recruitmentStatus.kind === "closed" || recruitmentStatus.kind === "error"
       ? RECRUITMENT_NOTICE[recruitmentStatus.kind]
       : null;
-  /** 서류 모집 중이고 응답에 일정이 있을 때만 채워지는 기간 문구 */
+  /** 서류 모집 중일 때만 채워지는 기간 문구 */
   const periodText =
     recruitmentStatus.kind === "open"
-      ? formatCtaPeriod(recruitmentStatus.startAt, recruitmentStatus.endAt)
+      ? formatCtaPeriod(recruitmentStatus.period)
       : null;
 
   return (
