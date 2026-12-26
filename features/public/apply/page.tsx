@@ -349,8 +349,14 @@ const getAccountKey = (): string | null => {
       .split(".")[1]
       .replace(/-/g, "+")
       .replace(/_/g, "/");
+    /** payload의 UTF-8 바이트입니다. atob 결과를 그대로 읽으면 한글 같은 비ASCII 식별자가 깨집니다. */
+    const bytes = Uint8Array.from(window.atob(payload), (char) =>
+      char.charCodeAt(0),
+    );
     /** 백엔드 토큰에 담긴 정보입니다. 값의 타입을 보장할 수 없어 사용 전에 검사합니다. */
-    const claims = JSON.parse(window.atob(payload)) as Record<string, unknown>;
+    const claims = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    ) as Record<string, unknown>;
 
     for (const field of ["loginId", "sub", "userId"]) {
       /** 계정 식별자 후보입니다. 비어 있지 않은 문자열이나 유한한 숫자만 사용합니다. */
