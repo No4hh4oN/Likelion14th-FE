@@ -206,6 +206,48 @@ function mapProjectToHomeworkEvent(
 }
 
 /**
+ * 관리자 화면에 접근할 수 있는 사용자에게만 관리자 일정 화면 이동 링크를 표시합니다.
+ * 권한 확인 결과가 다른 세션에 남지 않도록 호출자는 세션 키를 `key`로 지정하고, 로그아웃 상태에서는 렌더링하지 않아야 합니다.
+ */
+function AdminCalendarLink() {
+  /** 이 세션의 관리자 화면 접근 권한입니다. 확인하기 전이나 확인하지 못했으면 false입니다. */
+  const [isAllowed, setIsAllowed] = useState(false);
+
+  useEffect(() => {
+    /** 확인 중 세션이 바뀌거나 화면을 떠나면 false가 되어 늦은 응답을 무시합니다. */
+    let isCurrent = true;
+
+    // 화면용 역할(user.role)은 활동 중인 역할 하나만 담으므로, 관리자 화면과 같은 기준으로 권한을 확인합니다.
+    getMyInfo()
+      .then((profile) => {
+        if (isCurrent) {
+          setIsAllowed(canAccessAdmin(profile));
+        }
+      })
+      .catch(() => {
+        // 권한을 확인하지 못하면 링크를 숨긴 채로 둡니다. 달력 조회에는 영향을 주지 않습니다.
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  if (!isAllowed) {
+    return null;
+  }
+
+  return (
+    <Link
+      href="/admin/staff-tasks/calendar"
+      className="rounded-md border border-white/10 bg-[#363944] px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-[#414451]"
+    >
+      관리자 일정 관리
+    </Link>
+  );
+}
+
+/**
  * 마이페이지에서 캘린더 일정과 과제 마감일을 조회하는 영역입니다.
  * 일정 등록·수정·삭제는 관리자 일정 화면에서만 하며, 관리자 화면에 접근할 수 있는 사용자에게만 이동 링크를 표시합니다.
  */
@@ -234,11 +276,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     getSessionKey,
     () => null,
   );
-  /** 관리자 화면 접근 권한을 확인한 세션의 키입니다. 확인하지 못했거나 권한이 없으면 null입니다. */
-  const [adminSessionKey, setAdminSessionKey] = useState<string | null>(null);
-  /** 관리자 일정 화면 이동 링크를 표시할지 여부입니다. 계정이 바뀌거나 로그아웃하면 즉시 false가 됩니다. */
-  const canManageCalendar =
-    sessionKey !== null && adminSessionKey === sessionKey;
 
   const resolvedDefaultCalendarFilter = useMemo(
     () => resolveDefaultCalendarFilter(user),
@@ -260,33 +297,6 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   useEffect(() => {
     setCalendarTrackFilter(resolvedDefaultCalendarFilter);
   }, [resolvedDefaultCalendarFilter]);
-
-  useEffect(() => {
-    if (sessionKey === null) {
-      return;
-    }
-
-    /** 확인 중 세션이 바뀌거나 화면을 떠나면 false가 되어 이전 세션의 늦은 응답을 무시합니다. */
-    let isCurrent = true;
-
-    // 화면용 역할(user.role)은 활동 중인 역할 하나만 담으므로, 관리자 화면과 같은 기준으로 권한을 확인합니다.
-    getMyInfo()
-      .then((profile) => {
-        if (isCurrent) {
-          setAdminSessionKey(canAccessAdmin(profile) ? sessionKey : null);
-        }
-      })
-      .catch(() => {
-        // 권한을 확인하지 못하면 링크를 숨깁니다. 달력 조회에는 영향을 주지 않습니다.
-        if (isCurrent) {
-          setAdminSessionKey(null);
-        }
-      });
-
-    return () => {
-      isCurrent = false;
-    };
-  }, [sessionKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -531,14 +541,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {canManageCalendar ? (
-              <Link
-                href="/admin/staff-tasks/calendar"
-                className="rounded-md border border-white/10 bg-[#363944] px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-[#414451]"
-              >
-                관리자 일정 관리
-              </Link>
-            ) : null}
+            {sessionKey ? <AdminCalendarLink key={sessionKey} /> : null}
 
             {isStaff ? (
               <label className="flex items-center gap-2 text-[12px] text-white/70">

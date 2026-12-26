@@ -26,7 +26,6 @@ import {
   toKstDateParts,
   type DisplayMonth,
 } from "@/features/public/mypage/calendarUtils";
-import { isValidKstDateTime } from "@/features/public/result/dateTime";
 
 /** 트랙 필터 드롭다운에 표시할 선택지입니다. */
 const TRACK_FILTER_OPTIONS: {
@@ -153,6 +152,41 @@ function buildDefaultFormState(
   };
 }
 
+/** 일정 일시에서 연·월·일·시·분·초를 읽기 위한 패턴입니다. 초와 오프셋은 생략할 수 있습니다. */
+const EVENT_DATE_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/;
+
+/**
+ * 일정 일시가 4자리 연도(`0001`-`9999`)의 실제 달력 날짜와 시각인지 확인합니다.
+ * `Date.UTC`는 0-99년을 1900년대로 보정하므로, 연도를 그대로 해석하는 `setUTCFullYear`로 날짜를 만들어 원문과 비교합니다.
+ *
+ * @param value 상세 응답이나 요청에 담을 일시 문자열
+ * @returns 실제로 존재하는 일시면 true
+ */
+function isValidEventDateTime(value: string): boolean {
+  const match = EVENT_DATE_TIME_PATTERN.exec(value);
+  if (!match) {
+    return false;
+  }
+
+  const [year, month, day, hour, minute, second] = match
+    .slice(1)
+    .map((part) => Number(part ?? 0));
+  /** 원문 연·월·일을 되돌려 비교할 기준 날짜입니다. 없는 날짜면 보정되어 원문과 달라집니다. */
+  const calendarDate = new Date(0);
+  calendarDate.setUTCFullYear(year, month - 1, day);
+
+  return (
+    year >= 1 &&
+    calendarDate.getUTCFullYear() === year &&
+    calendarDate.getUTCMonth() === month - 1 &&
+    calendarDate.getUTCDate() === day &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 59
+  );
+}
+
 /**
  * 일정 상세를 수정 폼의 입력값으로 변환합니다.
  *
@@ -169,8 +203,8 @@ function toEditFormState(
 
   if (
     !trackOption ||
-    !isValidKstDateTime(detail.startAt) ||
-    !isValidKstDateTime(detail.endAt)
+    !isValidEventDateTime(detail.startAt) ||
+    !isValidEventDateTime(detail.endAt)
   ) {
     throw new Error("INVALID_CALENDAR_EVENT_DETAIL");
   }
@@ -194,8 +228,8 @@ function toEditFormState(
  */
 function isValidEventPeriod(startAt: string, endAt: string): boolean {
   return (
-    isValidKstDateTime(startAt) &&
-    isValidKstDateTime(endAt) &&
+    isValidEventDateTime(startAt) &&
+    isValidEventDateTime(endAt) &&
     startAt <= endAt
   );
 }
