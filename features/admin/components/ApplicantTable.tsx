@@ -91,8 +91,26 @@ export default function ApplicantTable({
               >
                 {!compact && <td>{result.page.page * result.page.size + index + 1}</td>}
                 {!compact && <td className="truncate px-3 text-left">{item.department}</td>}
-                <td>{item.studentNoPrefix}</td>
-                <td>{formatPartLabel(item.applyPart, "korean")}</td>
+                <td>
+                  {/* 행의 마우스 클릭과 겹쳐 상세가 두 번 열리지 않도록 이벤트 전파를 막습니다. */}
+                  <button
+                    type="button"
+                    aria-label="지원자 상세 보기"
+                    aria-describedby={`applicant-${item.applicationId}-student-no applicant-${item.applicationId}-part`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectApplication?.(item.applicationId);
+                    }}
+                    className="cursor-pointer rounded px-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-main-1"
+                  >
+                    <span id={`applicant-${item.applicationId}-student-no`}>
+                      {item.studentNoPrefix || "-"}
+                    </span>
+                  </button>
+                </td>
+                <td id={`applicant-${item.applicationId}-part`}>
+                  {formatPartLabel(item.applyPart, "korean")}
+                </td>
                 {!compact && (
                   <td>
                     {item.grade}학년 {formatEnrollmentLabel(item.enrollment)}

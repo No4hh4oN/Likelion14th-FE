@@ -180,12 +180,12 @@ export default function Header() {
             ) : null}
             <button
               type="button"
-              aria-label="Open menu"
+              aria-label="메뉴 열기"
               aria-expanded={isMenuOpen}
               onClick={() => setIsMenuOpen(true)}
               className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-none cursor-pointer"
             >
-              <span className="sr-only">Open menu</span>
+              <span className="sr-only">메뉴 열기</span>
               <Image
                 src="/images/hamburgerIcon.webp"
                 alt=""

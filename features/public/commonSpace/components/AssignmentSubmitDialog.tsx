@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDialogFocus } from "@/components/common/useDialogFocus";
 import {
   getUploadErrorMessage,
   validateUploadFiles,
@@ -39,6 +40,8 @@ type AssignmentSubmitDialogProps = {
   initialFiles?: AssignmentSubmittedFile[];
   /** 제출 버튼 라벨 */
   submitButtonLabel?: string;
+  /** 팝업을 연 버튼이 제출 후 사라졌을 때 대신 초점을 받을 요소 */
+  fallbackFocusRef?: React.RefObject<HTMLElement | null>;
 };
 
 /**
@@ -121,6 +124,7 @@ function getAssignmentSubmittedFileKey(
 
 /**
  * 과제 제출용 파일 선택 팝업을 렌더링한다.
+ * 제출 요청이 진행되는 동안에는 Escape·배경·버튼 어느 것으로도 닫히지 않고 작성 내용을 유지한다.
  */
 export default function AssignmentSubmitDialog({
   isOpen,
@@ -129,9 +133,14 @@ export default function AssignmentSubmitDialog({
   initialContent = "",
   initialFiles = [],
   submitButtonLabel = "제출",
+  fallbackFocusRef,
 }: AssignmentSubmitDialogProps) {
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** 초점을 가둘 팝업 영역이다. */
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  /** 제출에 실패했을 때 초점을 되돌릴 제출 버튼이다. */
+  const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const normalizedInitialContent = initialContent ?? "";
 
   /**
@@ -185,8 +194,34 @@ export default function AssignmentSubmitDialog({
     };
   }, [isOpen]);
 
+  // 제출 중에는 버튼이 비활성화되어 초점을 잃으므로 팝업 자체로 옮겼다가, 실패하면 제출 버튼으로 되돌린다.
+  useEffect(() => {
+    if (!isSubmitting) {
+      return;
+    }
+
+    const dialog = dialogRef.current;
+    const submitButton = submitButtonRef.current;
+    dialog?.focus({ preventScroll: true });
+
+    return () => {
+      if (dialog && document.activeElement === dialog) {
+        submitButton?.focus({ preventScroll: true });
+      }
+    };
+  }, [isSubmitting]);
+
+  useDialogFocus({
+    isOpen,
+    dialogRef,
+    onEscape: handleClose,
+    fallbackFocusRef,
+  });
+
   /**
-   * 팝업을 닫고 내부 상태를 초기화한다.
+   * 팝업을 닫고 내부 상태를 초기화한다. 제출 중에는 작성 내용을 잃지 않도록 닫지 않는다.
+   *
+   * @param forceClose 제출을 마친 뒤처럼 제출 중 표시가 남아 있어도 닫을지 여부
    */
   function handleClose(forceClose = false) {
     if (isSubmitting && !forceClose) {
@@ -268,10 +303,10 @@ export default function AssignmentSubmitDialog({
     newFiles.length > 0;
 
   /**
-   * 제출 버튼 클릭 시 현재 작성 중인 본문과 파일을 상위로 전달한다.
+   * 제출 버튼 클릭 시 현재 작성 중인 본문과 파일을 상위로 전달한다. 이미 제출 중이면 다시 보내지 않는다.
    */
   async function handleSubmit() {
-    if (!hasSubmissionInput) {
+    if (!hasSubmissionInput || isSubmitting) {
       return;
     }
 
@@ -318,22 +353,30 @@ export default function AssignmentSubmitDialog({
         handleClose();
       }}
       onKeyDown={handleDialogKeyDown}
-      role="dialog"
-      aria-modal="true"
-      aria-label="과제 제출 팝업"
+      role="presentation"
     >
       <div
-        className="w-full max-w-[540px] overflow-hidden rounded-[14px] bg-white-1 shadow-[0_18px_60px_rgba(0,0,0,0.28)]"
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${fileInputId}-title`}
+        className="w-full max-w-[540px] overflow-hidden rounded-[14px] bg-white-1 outline-none shadow-[0_18px_60px_rgba(0,0,0,0.28)]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[#E7E8EC] px-7 py-5">
-          <h3 className="text-[18px] font-bold text-background">과제 제출</h3>
+          <h3
+            id={`${fileInputId}-title`}
+            className="text-[18px] font-bold text-background"
+          >
+            과제 제출
+          </h3>
           <button
             type="button"
             onClick={() => handleClose()}
             disabled={isSubmitting}
             className="cursor-pointer text-background disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label="과제 제출 팝업 닫기"
+            aria-label="닫기"
           >
             <AssignmentSubmitDialogCloseIcon />
           </button>
@@ -351,6 +394,7 @@ export default function AssignmentSubmitDialog({
               id={`${fileInputId}-content`}
               value={draftContent}
               onChange={(event) => setDraftContent(event.target.value)}
+              readOnly={isSubmitting}
               rows={5}
               placeholder="과제 제출 내용을 입력해 주세요."
               className="mt-3 w-full resize-none rounded-[10px] border border-[#E1E5EE] bg-[#F3F5F9] px-4 py-3 text-[14px] text-background outline-none placeholder:text-[#98A0B2] focus:border-main-1"
@@ -448,6 +492,7 @@ export default function AssignmentSubmitDialog({
             </button>
             <button
               type="button"
+              ref={submitButtonRef}
               onClick={handleSubmit}
               disabled={!hasSubmissionInput || isSubmitting}
               className="min-w-[110px] rounded-full bg-main-1 px-8 py-4 text-[16px] font-bold text-white-1 disabled:cursor-not-allowed disabled:bg-[#AFC8F7]"

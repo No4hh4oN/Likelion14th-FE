@@ -1,7 +1,8 @@
 ﻿"use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useDialogFocus } from "@/components/common/useDialogFocus";
 import { STAFF_MEMBERS } from "./staffMembers";
 import type { StaffMember } from "./staffMembers";
 
@@ -103,6 +104,7 @@ function StaffPreviewCard({
 
 /**
  * 운영진 상세 정보를 보여주는 모달을 렌더링합니다.
+ * 열려 있는 동안 초점을 모달 안에 두고, 닫히면 눌렀던 운영진 카드로 되돌립니다.
  * @param props 선택된 운영진 정보와 닫기 핸들러
  * @returns 운영진 상세 모달 UI
  */
@@ -113,26 +115,21 @@ function StaffDetailModal({
   member: StaffMember;
   onClose: () => void;
 }) {
+  /** 초점을 가둘 모달 영역입니다. */
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  /** 모달의 이름으로 읽을 운영진 이름 요소의 id입니다. */
+  const titleId = useId();
+
+  useDialogFocus({ isOpen: true, dialogRef, onEscape: onClose });
+
   useEffect(() => {
     const original = document.body.style.overflow;
-    /**
-     * ESC 입력 시 모달을 닫습니다.
-     * @param event 키보드 이벤트
-     */
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKeyDown);
 
     return () => {
       document.body.style.overflow = original;
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div
@@ -141,11 +138,13 @@ function StaffDetailModal({
       role="presentation"
     >
       <div
-        className="relative mx-auto h-auto w-full max-w-[876px] overflow-y-auto rounded-[10px] bg-gray-7 p-4 text-white-1 lg:h-auto lg:max-h-[90vh] lg:p-10"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative mx-auto h-auto w-full max-w-[876px] overflow-y-auto outline-none rounded-[10px] bg-gray-7 p-4 text-white-1 lg:h-auto lg:max-h-[90vh] lg:p-10"
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={`${member.name} 사진`}
+        aria-labelledby={titleId}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2 lg:gap-3">
@@ -166,7 +165,7 @@ function StaffDetailModal({
           type="button"
           onClick={onClose}
           className="absolute right-2 top-0 h-9 w-9 text-gray-6 transition-colors hover:text-gray-5 lg:right-3 lg:top-1"
-          aria-label="모달 닫기"
+          aria-label="닫기"
         >
           <span
             className="text-[50px] font-extralight leading-none"
@@ -190,7 +189,7 @@ function StaffDetailModal({
             </div>
 
             <div className="ml-[15px] mt-0 lg:ml-0 leading-[1.27] lg:mt-[11px] lg:text-center">
-              <p className="text-[16px] font-bold lg:text-[32px]">
+              <p id={titleId} className="text-[16px] font-bold lg:text-[32px]">
                 {member.name}
               </p>
               <p className="mt-[8px] text-[14px] font-light lg:mt-[6px] lg:text-[20px]">

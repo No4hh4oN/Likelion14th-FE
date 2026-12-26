@@ -384,7 +384,20 @@ export default function InterviewCandidateTable({
                 {!compact && (
                   <td className="whitespace-nowrap">{item.rowNumber}</td>
                 )}
-                <td className="whitespace-nowrap text-left">{item.name}</td>
+                <td className="whitespace-nowrap text-left">
+                  {/* 행의 마우스 클릭과 겹쳐 상세가 두 번 열리지 않도록 이벤트 전파를 막습니다. */}
+                  <button
+                    type="button"
+                    aria-label={item.name ? `${item.name} 상세 보기` : "지원자 상세 보기"}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectApplication?.(item.applicationId);
+                    }}
+                    className="cursor-pointer rounded px-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-main-1"
+                  >
+                    {item.name || "-"}
+                  </button>
+                </td>
                 {!compact && (
                   <td className="text-left">{item.department || "-"}</td>
                 )}

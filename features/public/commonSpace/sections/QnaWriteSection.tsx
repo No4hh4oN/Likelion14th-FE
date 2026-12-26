@@ -64,12 +64,10 @@ type QnaUploadFailure = {
  * 본문 편집 도구의 버튼 하나에 필요한 표시 정보와 동작이다.
  */
 type QnaWriteToolbarButtonProps = {
-  /** 버튼에 표시할 텍스트 또는 요소 */
+  /** 스크린리더와 도움말 풍선에 사용할 한글 이름 */
   label: string;
-  /** 버튼 title 속성에 사용할 텍스트 */
-  title?: string;
-  /** 버튼 내부에 렌더링할 요소 */
-  children?: ReactNode;
+  /** 버튼에 표시할 글자 또는 아이콘 */
+  children: ReactNode;
   /** 추가 클래스 */
   className?: string;
   /** 버튼 클릭 시 실행할 핸들러 */
@@ -183,10 +181,10 @@ function toQnaWriteViewerInfo(
 
 /**
  * 작성 툴바에서 재사용할 기본 아이콘 버튼을 렌더링한다.
+ * 마우스로 눌러도 본문의 선택 영역이 풀리지 않게 초점 이동만 막고, 실행은 키보드와 함께 onClick에서 처리한다.
  */
 function QnaWriteToolbarButton({
   label,
-  title,
   children,
   className,
   onPress,
@@ -195,22 +193,20 @@ function QnaWriteToolbarButton({
   return (
     <button
       type="button"
-      onMouseDown={(event) => {
-        event.preventDefault();
-        onPress?.();
-      }}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onPress}
       disabled={disabled}
-      className={`text-[20px] font-medium text-gray-4 transition-colors enabled:hover:text-white-1 disabled:opacity-50 ${className ?? ""}`}
+      className={`rounded text-[20px] font-medium text-gray-4 outline-offset-2 outline-main-1 transition-colors enabled:hover:text-white-1 focus-visible:outline-2 disabled:opacity-50 ${className ?? ""}`}
       aria-label={label}
-      title={title ?? label}
+      title={label}
     >
-      {children ?? label}
+      {children}
     </button>
   );
 }
 
 /**
- * 글자 색상 선택 버튼을 렌더링한다.
+ * 글자 색상 선택 버튼을 렌더링한다. 색상 입력은 버튼으로만 열기 때문에 스크린리더에서 숨긴다.
  */
 function QnaWriteColorButton({
   color,
@@ -224,12 +220,10 @@ function QnaWriteColorButton({
     <>
       <button
         type="button"
-        onMouseDown={(event) => {
-          event.preventDefault();
-          onPress();
-        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onPress}
         disabled={disabled}
-        className="relative h-8 w-4 text-[20px] -ml-0.5 font-medium text-gray-4 transition-colors enabled:hover:text-white-1 disabled:opacity-50"
+        className="relative h-8 w-4 rounded text-[20px] -ml-0.5 font-medium text-gray-4 outline-offset-2 outline-main-1 transition-colors enabled:hover:text-white-1 focus-visible:outline-2 disabled:opacity-50"
         aria-label="글자 색상 변경"
         title="글자 색상 변경"
       >
@@ -250,6 +244,7 @@ function QnaWriteColorButton({
         disabled={disabled}
         className="sr-only mt-8"
         tabIndex={-1}
+        aria-hidden="true"
       />
     </>
   );
@@ -882,8 +877,25 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-gray-4">
-            <label htmlFor={imageInputId} className="cursor-pointer">
+          <div
+            role="toolbar"
+            aria-label="본문 서식 도구"
+            className="flex flex-wrap items-center gap-3 text-gray-4"
+          >
+            <input
+              id={imageInputId}
+              type="file"
+              accept={IMAGE_UPLOAD_RULE.accept}
+              multiple
+              disabled={isDraftLocked}
+              onChange={handleFileChange}
+              aria-label="이미지 첨부"
+              className="peer/image sr-only"
+            />
+            <label
+              htmlFor={imageInputId}
+              className="cursor-pointer rounded outline-offset-4 outline-main-1 peer-focus-visible/image:outline-2"
+            >
               <svg
                 width="18"
                 height="18"
@@ -911,16 +923,18 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
               </svg>
             </label>
             <input
-              id={imageInputId}
+              id={fileInputId}
               type="file"
-              accept={IMAGE_UPLOAD_RULE.accept}
               multiple
               disabled={isDraftLocked}
               onChange={handleFileChange}
-              className="hidden"
+              aria-label="파일 첨부"
+              className="peer/file sr-only"
             />
-
-            <label htmlFor={fileInputId} className="cursor-pointer">
+            <label
+              htmlFor={fileInputId}
+              className="cursor-pointer rounded outline-offset-4 outline-main-1 peer-focus-visible/file:outline-2"
+            >
               <svg
                 width="16"
                 height="18"
@@ -936,36 +950,31 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
                 />
               </svg>
             </label>
-            <input
-              id={fileInputId}
-              type="file"
-              multiple
-              disabled={isDraftLocked}
-              onChange={handleFileChange}
-              className="hidden"
-            />
 
             <span className="text-[18px] text-gray-4">|</span>
             <QnaWriteToolbarButton
-              label="B"
-              title="굵게"
+              label="굵게"
               onPress={() => runEditorCommand("bold")}
               disabled={isDraftLocked}
-            />
+            >
+              B
+            </QnaWriteToolbarButton>
             <QnaWriteToolbarButton
-              label="U"
-              title="밑줄"
+              label="밑줄"
               className="underline decoration-[1.5px] underline-offset-[3px]"
               onPress={() => runEditorCommand("underline")}
               disabled={isDraftLocked}
-            />
+            >
+              U
+            </QnaWriteToolbarButton>
             <QnaWriteToolbarButton
-              label="T"
-              title="취소선"
+              label="취소선"
               className="line-through decoration-[1.5px]"
               onPress={() => runEditorCommand("strikeThrough")}
               disabled={isDraftLocked}
-            />
+            >
+              T
+            </QnaWriteToolbarButton>
             <QnaWriteColorButton
               color={selectedTextColor}
               inputId={colorInputId}
@@ -1054,6 +1063,10 @@ export default function QnaWriteSection({ partId }: QnaWriteSectionProps) {
             ref={editorRef}
             contentEditable={!isDraftLocked}
             suppressContentEditableWarning
+            role="textbox"
+            aria-multiline="true"
+            aria-label="질문 본문 입력"
+            aria-readonly={isDraftLocked}
             onInput={handleEditorInput}
             onKeyUp={rememberEditorSelection}
             onMouseUp={rememberEditorSelection}
