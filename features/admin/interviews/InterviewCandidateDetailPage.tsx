@@ -3,7 +3,7 @@
 import { getMyInfo } from "@/features/public/api";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getInterviewsListView } from "../applicantManagement";
 import {
   getAdminDocumentScoresDetail,
@@ -14,6 +14,18 @@ import {
   upsertMyAdminInterviewScore,
 } from "../api";
 import ApplicantManagementNav from "../components/ApplicantManagementNav";
+import {
+  INT32_MAX_SCORE,
+  MY_SCORE_LOAD_ERROR,
+  SCORE_DETAIL_LOAD_ERROR,
+  getScoreInputError,
+  getScoreSaveErrorMessage,
+  getScoreSaveResponseError,
+  hasSavedScore,
+  parseScoreInput,
+  toScoreInput,
+  type MyScoreStatus,
+} from "../evaluationScores";
 import { canManageApplicantDecisions } from "../permissions";
 import type {
   AdminApplyPart,
@@ -31,6 +43,7 @@ type InterviewCandidateDetailPageProps = {
   recruitmentId?: number | null;
 };
 
+/** 상세 화면에서 선택할 수 있는 탭입니다. */
 type DetailTab = "document" | "score" | "review";
 
 function formatPart(value: string) {
@@ -76,13 +89,84 @@ function getTabLabel(tab: DetailTab) {
   return "점수 현황";
 }
 
-export default function InterviewCandidateDetailPage({
+/**
+ * URL의 모집 ID를 검증합니다.
+ * 중복 값과 소수·지수 표기처럼 원문이 양의 정수가 아닌 값은 다른 모집으로 바꾸지 않고 거부합니다.
+ *
+ * @param values URL에서 읽은 모든 recruitmentId 값
+ * @returns 유효한 모집 ID 또는 사용할 수 없으면 null
+ */
+function parseRecruitmentIdQuery(values: string[]): number | null {
+  if (values.length !== 1 || !/^[1-9]\d*$/.test(values[0])) return null;
+
+  const id = Number(values[0]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/**
+ * 내 면접 평가를 조회해 입력 폼 값으로 변환합니다.
+ * 응답 형식이 잘못된 경우에도 예외를 던져 호출자가 조회 실패로 처리하게 합니다.
+ *
+ * @param applicationId 평가 대상 지원서 ID
+ * @returns 저장된 점수와 의견. 미평가 상태이면 모두 빈 값
+ */
+async function loadMyInterviewScoreForm(
+  applicationId: number,
+): Promise<{ score: string; comment: string }> {
+  const response = await getMyAdminInterviewScore(applicationId);
+  if (!hasSavedScore(response)) return { score: "", comment: "" };
+
+  return {
+    score: toScoreInput(response.score),
+    comment: response.comment ?? "",
+  };
+}
+
+/**
+ * 면접 대상자의 지원서, 내 면접 평가 입력, 운영진 전체 점수 현황을 보여주는 관리자 상세 화면입니다.
+ * 내 점수를 정상적으로 조회한 경우에만 평가를 저장할 수 있습니다.
+ *
+ * @param applicationId 조회하고 평가할 지원서 ID
+ * @param embedded 목록 화면 안에 표시하는지 여부
+ * @param onClose 목록 안의 상세 영역을 닫을 때 호출
+ * @param onDecisionUpdated 최종 예비 합격 상태가 바뀌었을 때 호출
+ * @param recruitmentId 목록에서 검증한 모집 ID. 생략한 경우에만 URL 값을 사용
+ */
+export default function InterviewCandidateDetailPage(
+  props: InterviewCandidateDetailPageProps,
+) {
+  /** 지원서를 전환해도 유지하는 선택 탭입니다. */
+  const [activeTab, setActiveTab] = useState<DetailTab>("document");
+
+  return (
+    <InterviewCandidateDetailContent
+      key={props.applicationId}
+      {...props}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    />
+  );
+}
+
+/** 면접 대상자별 상세 화면의 속성입니다. 선택 탭은 대상자 전환 후에도 남도록 상위에서 관리합니다. */
+type InterviewCandidateDetailContentProps = InterviewCandidateDetailPageProps & {
+  activeTab: DetailTab;
+  onTabChange: (tab: DetailTab) => void;
+};
+
+/**
+ * 면접 대상자 한 명의 조회, 평가, 최종 예비 합격 상태를 관리합니다.
+ * 이전 대상자의 점수나 늦은 응답이 섞이지 않도록 반드시 applicationId를 key로 지정해 렌더링합니다.
+ */
+function InterviewCandidateDetailContent({
   applicationId,
   embedded = false,
   onClose,
   onDecisionUpdated,
   recruitmentId,
-}: InterviewCandidateDetailPageProps) {
+  activeTab,
+  onTabChange,
+}: InterviewCandidateDetailContentProps) {
   const searchParams = useSearchParams();
   const listQuery = searchParams.toString();
   const listHref = `/admin/interviews/candidates${listQuery ? `?${listQuery}` : ""}`;
@@ -90,43 +174,65 @@ export default function InterviewCandidateDetailPage({
     () => getInterviewsListView(searchParams.get("view")),
     [searchParams],
   );
-  const searchRecruitmentId = Number(searchParams.get("recruitmentId"));
+  /** 예비 합격 처리에 사용할 모집 ID입니다. 목록에서 거부한 값(null)을 URL 값으로 대체하지 않습니다. */
   const effectiveRecruitmentId =
-    recruitmentId ??
-    (Number.isInteger(searchRecruitmentId) && searchRecruitmentId > 0
-      ? searchRecruitmentId
-      : null);
+    recruitmentId === undefined
+      ? parseRecruitmentIdQuery(searchParams.getAll("recruitmentId"))
+      : recruitmentId;
+  /** 유효한 모집 ID가 있어 최종 예비 합격을 처리할 수 있는지 나타냅니다. */
   const canManageFinalPendingDecision = effectiveRecruitmentId !== null;
 
-  const [activeTab, setActiveTab] = useState<DetailTab>("document");
+  /** 상세와 평가 정보를 처음 조회하는 중인지 나타냅니다. */
   const [isLoading, setIsLoading] = useState(true);
+  /** 평가 저장 요청이 진행 중인지 나타내며, 진행 중에는 입력과 중복 저장을 막습니다. */
   const [isSaving, setIsSaving] = useState(false);
+  /** 상세 조회 또는 최종 예비 합격 처리 실패 안내입니다. */
   const [error, setError] = useState("");
+  /** 입력 검증 또는 저장 요청 실패 안내입니다. */
+  const [saveError, setSaveError] = useState("");
+  /** 평가 저장 완료 안내입니다. 입력을 수정하면 지웁니다. */
   const [saveMessage, setSaveMessage] = useState("");
   const [decisionMessage, setDecisionMessage] = useState("");
+  /** 조회한 면접 대상자 상세입니다. 조회 전이거나 실패하면 null입니다. */
   const [detail, setDetail] = useState<AdminInterviewCandidateDetailResponse | null>(
     null,
   );
-  const [score, setScore] = useState(0);
+  /** 면접 점수 입력값입니다. 빈 문자열은 미입력이며 0점과 다릅니다. */
+  const [score, setScore] = useState("");
+  /** 내 점수 조회 상태입니다. ready가 아니면 입력과 저장을 막습니다. */
+  const [myScoreStatus, setMyScoreStatus] = useState<MyScoreStatus>("loading");
+  /** 저장을 시도한 뒤에만 잘못된 입력란을 강조합니다. */
+  const [showInputErrors, setShowInputErrors] = useState(false);
+  /** 내 평가의 총평 입력값입니다. 저장에 실패해도 유지합니다. */
   const [comment, setComment] = useState("");
+  /** 운영진 전체의 면접 평가 목록과 평균입니다. 조회 전이거나 최초 조회에 실패하면 null입니다. */
   const [interviewScoreDetail, setInterviewScoreDetail] =
     useState<AdminInterviewScoreDetailResponse | null>(null);
+  /** 점수 현황의 최초 조회나 저장 직후 재조회가 실패했는지 나타냅니다. */
+  const [isScoreDetailFailed, setIsScoreDetailFailed] = useState(false);
   const [documentScoreDetail, setDocumentScoreDetail] =
     useState<AdminDocumentScoresDetailResponse | null>(null);
   const [canManageDecisions, setCanManageDecisions] = useState(false);
   const [isPendingDecisionLoading, setIsPendingDecisionLoading] = useState(false);
+  /** 연속 저장 시 가장 마지막 점수 현황 응답만 반영하기 위한 조회 차수입니다. */
+  const scoreDetailRequestRef = useRef(0);
+  /** 본문이 화면에 남아 있는지 나타냅니다. 지원서 전환 후 도착한 응답의 상태 갱신과 재조회를 막습니다. */
+  const isMountedRef = useRef(false);
   const portfolioLink =
     detail?.portfolioUrl?.trim() || detail?.portfolioLink?.trim() || "";
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
 
+    /** 면접 대상자와 평가 정보를 조회합니다. 화면을 벗어난 뒤 도착한 응답은 버립니다. */
     const load = async () => {
-      setIsLoading(true);
-      setError("");
-      setSaveMessage("");
-      setDecisionMessage("");
-
       try {
         const detailResponse = await getAdminInterviewCandidateDetail(applicationId);
         if (!mounted) return;
@@ -135,7 +241,7 @@ export default function InterviewCandidateDetailPage({
         const [meResult, myScoreResult, scoreDetailResult, documentScoreResult] =
           await Promise.allSettled([
             getMyInfo(),
-            getMyAdminInterviewScore(applicationId),
+            loadMyInterviewScoreForm(applicationId),
             getAdminInterviewScoreDetail(applicationId),
             getAdminDocumentScoresDetail(applicationId),
           ]);
@@ -149,17 +255,17 @@ export default function InterviewCandidateDetailPage({
         }
 
         if (myScoreResult.status === "fulfilled") {
-          setScore(myScoreResult.value.score ?? 0);
-          setComment(myScoreResult.value.comment ?? "");
+          setScore(myScoreResult.value.score);
+          setComment(myScoreResult.value.comment);
+          setMyScoreStatus("ready");
         } else {
-          setScore(0);
-          setComment("");
+          setMyScoreStatus("failed");
         }
 
         if (scoreDetailResult.status === "fulfilled") {
           setInterviewScoreDetail(scoreDetailResult.value);
         } else {
-          setInterviewScoreDetail(null);
+          setIsScoreDetailFailed(true);
         }
 
         if (documentScoreResult.status === "fulfilled") {
@@ -182,26 +288,91 @@ export default function InterviewCandidateDetailPage({
     };
   }, [applicationId]);
 
-  const handleSave = async () => {
-    if (!detail || isSaving) return;
-    setIsSaving(true);
-    setSaveMessage("");
-    setDecisionMessage("");
-    setError("");
+  /** 내 점수를 조회했고 저장 중이 아닐 때만 입력과 저장을 허용합니다. */
+  const canEditScore = myScoreStatus === "ready" && !isSaving;
+  /** 저장 시도 후에도 남아 있는 미입력 또는 허용 범위 밖의 점수인지 나타냅니다. */
+  const isScoreInvalid =
+    showInputErrors && parseScoreInput(score, INT32_MAX_SCORE) === null;
+
+  /** 내 점수만 다시 조회하며, 성공해야 입력과 저장을 허용합니다. */
+  const handleRetryMyScore = async () => {
+    if (myScoreStatus !== "failed") return;
+    setMyScoreStatus("loading");
 
     try {
-      await upsertMyAdminInterviewScore(applicationId, {
-        score,
-        comment: comment.trim(),
-      });
-      setSaveMessage("면접 점수를 저장했습니다.");
+      const form = await loadMyInterviewScoreForm(applicationId);
+      if (!isMountedRef.current) return;
+      setScore(form.score);
+      setComment(form.comment);
+      setMyScoreStatus("ready");
     } catch {
-      setError("면접 점수 저장에 실패했습니다.");
-    } finally {
-      setIsSaving(false);
+      if (!isMountedRef.current) return;
+      setMyScoreStatus("failed");
     }
   };
 
+  /** 저장 결과가 반영된 운영진 점수 현황을 조회합니다. 실패하면 기존 현황을 유지하고 안내합니다. */
+  const refreshScoreDetail = async () => {
+    scoreDetailRequestRef.current += 1;
+    const request = scoreDetailRequestRef.current;
+
+    try {
+      const response = await getAdminInterviewScoreDetail(applicationId);
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
+      setInterviewScoreDetail(response);
+      setIsScoreDetailFailed(false);
+    } catch {
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
+      setIsScoreDetailFailed(true);
+    }
+  };
+
+  /**
+   * 면접 점수가 허용 범위의 정수일 때만 평가를 저장하고 점수 현황을 갱신합니다.
+   * 저장에 실패하면 입력한 점수와 의견을 그대로 유지합니다.
+   */
+  const handleSave = async () => {
+    if (!canEditScore) return;
+    setSaveMessage("");
+    setDecisionMessage("");
+    setError("");
+    setSaveError("");
+
+    const inputError = getScoreInputError([
+      { value: score, maxScore: INT32_MAX_SCORE },
+    ]);
+    setShowInputErrors(inputError !== null);
+    if (inputError) {
+      setSaveError(inputError);
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      const response = await upsertMyAdminInterviewScore(applicationId, {
+        score: Number(score),
+        comment: comment.trim(),
+      });
+      if (!isMountedRef.current) return;
+      const responseError = getScoreSaveResponseError(response);
+      if (responseError) {
+        setSaveError(responseError);
+        return;
+      }
+    } catch (saveFailure) {
+      if (!isMountedRef.current) return;
+      setSaveError(getScoreSaveErrorMessage(saveFailure));
+      return;
+    } finally {
+      if (isMountedRef.current) setIsSaving(false);
+    }
+
+    setSaveMessage("면접 점수를 저장했습니다.");
+    await refreshScoreDetail();
+  };
+
+  /** 현재 면접 대상자를 최종 예비 합격으로 처리하거나 취소합니다. */
   const handlePendingDecision = async (decision: "PASS" | "FAIL") => {
     if (
       !detail ||
@@ -224,16 +395,19 @@ export default function InterviewCandidateDetailPage({
         passIds: decision === "PASS" ? [detail.applicationId] : [],
         failIds: decision === "FAIL" ? [detail.applicationId] : [],
       });
+      // 지원서를 전환했더라도 목록에는 처리 결과를 반영합니다.
+      onDecisionUpdated?.();
+      if (!isMountedRef.current) return;
       setDecisionMessage(
         decision === "PASS"
           ? "최종 예비 합격으로 처리했습니다."
           : "최종 예비 합격을 취소했습니다.",
       );
-      onDecisionUpdated?.();
     } catch {
+      if (!isMountedRef.current) return;
       setError("최종 예비 합격 처리에 실패했습니다.");
     } finally {
-      setIsPendingDecisionLoading(false);
+      if (isMountedRef.current) setIsPendingDecisionLoading(false);
     }
   };
 
@@ -285,7 +459,7 @@ export default function InterviewCandidateDetailPage({
               <button
                 key={tab}
                 type="button"
-                onClick={() => setActiveTab(tab)}
+                onClick={() => onTabChange(tab)}
                 className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
                   activeTab === tab
                     ? "bg-main-1 text-white"
@@ -366,6 +540,11 @@ export default function InterviewCandidateDetailPage({
             </article>
 
             <div className="space-y-8">
+              {detail.answers.length === 0 && (
+                <p className="text-sm text-gray-3 print:text-black">
+                  등록된 지원서 답변이 없습니다.
+                </p>
+              )}
               {detail.answers.map((item, index) => (
                 <article key={item.questionId} className="space-y-3">
                   <h3 className="text-lg font-semibold">
@@ -427,20 +606,43 @@ export default function InterviewCandidateDetailPage({
 
           {activeTab === "score" && (
             <div className="mt-8 print:hidden">
+              {myScoreStatus !== "ready" && (
+                <div
+                  role="alert"
+                  className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-[#5d6473] bg-[#404654] px-4 py-3 text-sm text-[#ff9ea8]"
+                >
+                  <p>{MY_SCORE_LOAD_ERROR}</p>
+                  <button
+                    type="button"
+                    onClick={handleRetryMyScore}
+                    disabled={myScoreStatus === "loading"}
+                    className="rounded-md bg-[#565f70] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    다시 시도
+                  </button>
+                </div>
+              )}
               <div className="space-y-3">
                 <h3 className="text-[22px] font-semibold">면접 점수 입력</h3>
                 <div className="flex flex-wrap items-center gap-3">
-                  <label className="text-sm text-gray-3">면접 점수</label>
+                  <label htmlFor="interview-score" className="text-sm text-gray-3">
+                    면접 점수
+                  </label>
                   <input
-                    type="number"
-                    min={0}
-                    step={1}
+                    id="interview-score"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
                     value={score}
+                    disabled={!canEditScore}
+                    aria-invalid={isScoreInvalid}
                     onChange={(event) => {
-                      const numeric = Number(event.target.value);
-                      setScore(Number.isFinite(numeric) ? Math.max(0, numeric) : 0);
+                      setScore(event.target.value);
+                      setSaveMessage("");
                     }}
-                    className="h-9 w-28 rounded-md border border-[#666d7d] bg-[#505767] px-3 text-sm outline-none focus:border-main-1"
+                    className={`h-9 w-28 rounded-md border bg-[#505767] px-3 text-sm outline-none focus:border-main-1 disabled:opacity-60 ${
+                      isScoreInvalid ? "border-[#ff9ea8]" : "border-[#666d7d]"
+                    }`}
                   />
                 </div>
               </div>
@@ -451,7 +653,11 @@ export default function InterviewCandidateDetailPage({
                 <h3 className="text-[22px] font-semibold">총평 코멘트</h3>
                 <textarea
                   value={comment}
-                  onChange={(event) => setComment(event.target.value)}
+                  onChange={(event) => {
+                    setComment(event.target.value);
+                    setSaveMessage("");
+                  }}
+                  disabled={!canEditScore}
                   rows={5}
                   placeholder="코멘트를 입력해 주세요."
                   className="w-full resize-none rounded-xl border border-[#62697A] bg-[#4C5262] p-4 text-sm text-white placeholder:text-gray-4 outline-none focus:border-main-1"
@@ -462,18 +668,31 @@ export default function InterviewCandidateDetailPage({
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={isSaving}
+                  disabled={!canEditScore}
                   className="rounded-lg bg-main-1 px-10 py-3 text-sm font-semibold disabled:opacity-60"
                 >
                   {isSaving ? "저장 중..." : "평가 저장"}
                 </button>
               </div>
+              {saveError && (
+                <p role="alert" className="mt-4 text-center text-sm text-[#ff9ea8]">
+                  {saveError}
+                </p>
+              )}
+              {isScoreDetailFailed && (
+                <p className="mt-4 text-center text-sm text-[#ff9ea8]">
+                  {SCORE_DETAIL_LOAD_ERROR}
+                </p>
+              )}
             </div>
           )}
 
           {activeTab === "review" && (
             <div className="mt-8 space-y-5 print:hidden">
-              {interviewScoreDetail ? (
+              {isScoreDetailFailed && (
+                <p className="text-sm text-[#ff9ea8]">{SCORE_DETAIL_LOAD_ERROR}</p>
+              )}
+              {interviewScoreDetail && (
                 <>
                   <div className="rounded-lg bg-[#404654] px-4 py-3 text-sm text-gray-2">
                     리뷰어 {interviewScoreDetail.reviewCount}명 평균:{" "}
@@ -500,14 +719,12 @@ export default function InterviewCandidateDetailPage({
                     ))
                   ) : (
                     <p className="text-sm text-gray-3">
-                      다른 평가자의 상세 점수 현황은 API 연동 시 이 영역에 표시됩니다.
+                      {interviewScoreDetail.canViewOthersScores
+                        ? "등록된 면접 평가가 없습니다."
+                        : "다른 운영진의 평가 내역을 조회할 권한이 없습니다."}
                     </p>
                   )}
                 </>
-              ) : (
-                <p className="text-sm text-gray-3">
-                  면접 점수 현황 데이터가 준비되면 이 영역에 표시됩니다.
-                </p>
               )}
 
               {canManageDecisions &&

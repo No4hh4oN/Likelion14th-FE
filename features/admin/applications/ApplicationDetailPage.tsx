@@ -3,7 +3,7 @@
 import { getMyInfo } from "@/features/public/api";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getApplicationsListView,
   type ExtendedAdminApplicationStatus,
@@ -16,6 +16,17 @@ import {
   upsertMyAdminDocumentScores,
 } from "../api";
 import ApplicantManagementNav from "../components/ApplicantManagementNav";
+import {
+  MY_SCORE_LOAD_ERROR,
+  SCORE_DETAIL_LOAD_ERROR,
+  getScoreInputError,
+  getScoreSaveErrorMessage,
+  getScoreSaveResponseError,
+  hasSavedScore,
+  parseScoreInput,
+  toScoreInput,
+  type MyScoreStatus,
+} from "../evaluationScores";
 import { canManageApplicantDecisions } from "../permissions";
 import type {
   AdminApplicationDetailResponse,
@@ -31,6 +42,7 @@ type ApplicationDetailPageProps = {
   onStatusUpdated?: () => void;
 };
 
+/** 상세 화면에서 선택할 수 있는 탭입니다. */
 type DetailTab = "document" | "score" | "review";
 
 const DOCUMENT_QUESTION_MAX_SCORES = [10, 10, 10, 20, 20, 30] as const;
@@ -86,12 +98,71 @@ function isDraftApplicationStatus(value?: string | null) {
   return (value?.toUpperCase?.() ?? "") === "DRAFT";
 }
 
-export default function ApplicationDetailPage({
+/** 문항 ID별 점수 입력값입니다. 값이 없거나 빈 문자열이면 미입력이며 0점과 다릅니다. */
+type DocumentScoreInputs = Record<number, string>;
+
+/**
+ * 내 서류 평가를 조회해 입력 폼 값으로 변환합니다.
+ * 응답 형식이 잘못된 경우에도 예외를 던져 호출자가 조회 실패로 처리하게 합니다.
+ *
+ * @param applicationId 평가 대상 지원서 ID
+ * @returns 저장된 점수와 의견. 미평가 상태이면 모두 빈 값
+ */
+async function loadMyDocumentScoreForm(
+  applicationId: number,
+): Promise<{ scores: DocumentScoreInputs; comment: string }> {
+  const response = await getMyAdminDocumentScores(applicationId);
+  if (!hasSavedScore(response)) return { scores: {}, comment: "" };
+
+  return {
+    scores: Object.fromEntries(
+      response.scores.map((item) => [item.questionId, toScoreInput(item.score)]),
+    ),
+    comment: response.comment ?? "",
+  };
+}
+
+/**
+ * 지원서 내용, 내 서류 평가 입력, 운영진 전체 점수 현황을 보여주는 관리자 상세 화면입니다.
+ * 내 점수를 정상적으로 조회한 경우에만 평가를 저장할 수 있습니다.
+ *
+ * @param applicationId 조회하고 평가할 지원서 ID
+ * @param embedded 목록 화면 안에 표시하는지 여부
+ * @param onClose 목록 안의 상세 영역을 닫을 때 호출
+ * @param onStatusUpdated 예비 합격 상태나 평균 점수가 바뀌어 목록 갱신이 필요할 때 호출
+ */
+export default function ApplicationDetailPage(props: ApplicationDetailPageProps) {
+  /** 지원서를 전환해도 유지하는 선택 탭입니다. */
+  const [activeTab, setActiveTab] = useState<DetailTab>("document");
+
+  return (
+    <ApplicationDetailContent
+      key={props.applicationId}
+      {...props}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    />
+  );
+}
+
+/** 지원서별 상세 화면의 속성입니다. 선택 탭은 지원서 전환 후에도 남도록 상위에서 관리합니다. */
+type ApplicationDetailContentProps = ApplicationDetailPageProps & {
+  activeTab: DetailTab;
+  onTabChange: (tab: DetailTab) => void;
+};
+
+/**
+ * 지원서 한 건의 조회, 평가, 예비 합격 상태를 관리합니다.
+ * 이전 지원서의 점수나 늦은 응답이 섞이지 않도록 반드시 applicationId를 key로 지정해 렌더링합니다.
+ */
+function ApplicationDetailContent({
   applicationId,
   embedded = false,
   onClose,
   onStatusUpdated,
-}: ApplicationDetailPageProps) {
+  activeTab,
+  onTabChange,
+}: ApplicationDetailContentProps) {
   const searchParams = useSearchParams();
   const listQuery = searchParams.toString();
   const listHref = `/admin/applications${listQuery ? `?${listQuery}` : ""}`;
@@ -100,34 +171,56 @@ export default function ApplicationDetailPage({
     [searchParams],
   );
 
-  const [activeTab, setActiveTab] = useState<DetailTab>("document");
+  /** 상세와 평가 정보를 처음 조회하는 중인지 나타냅니다. */
   const [isLoading, setIsLoading] = useState(true);
+  /** 평가 저장 요청이 진행 중인지 나타내며, 진행 중에는 입력과 중복 저장을 막습니다. */
   const [isSaving, setIsSaving] = useState(false);
+  /** 지원서 상세 조회 실패 안내입니다. */
   const [detailError, setDetailError] = useState("");
-  const [scoreError, setScoreError] = useState("");
+  /** 예비 합격 처리 실패 안내입니다. */
+  const [pendingDecisionError, setPendingDecisionError] = useState("");
+  /** 입력 검증 또는 저장 요청 실패 안내입니다. */
+  const [saveError, setSaveError] = useState("");
+  /** 평가 저장 완료 안내입니다. 입력을 수정하면 지웁니다. */
   const [saveMessage, setSaveMessage] = useState("");
+  /** 조회한 지원서 상세입니다. 조회 전이거나 실패하면 null입니다. */
   const [detail, setDetail] = useState<AdminApplicationDetailResponse | null>(
     null,
   );
-  const [scores, setScores] = useState<Record<number, number>>({});
+  /** 문항별 내 점수 입력값입니다. 저장에 실패해도 유지합니다. */
+  const [scores, setScores] = useState<DocumentScoreInputs>({});
+  /** 내 점수 조회 상태입니다. ready가 아니면 입력과 저장을 막습니다. */
+  const [myScoreStatus, setMyScoreStatus] = useState<MyScoreStatus>("loading");
+  /** 저장을 시도한 뒤에만 잘못된 입력란을 강조합니다. */
+  const [showInputErrors, setShowInputErrors] = useState(false);
+  /** 내 평가의 총평 입력값입니다. 저장에 실패해도 유지합니다. */
   const [comment, setComment] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [isPendingDecisionLoading, setIsPendingDecisionLoading] = useState(false);
   const [pendingDecisionMessage, setPendingDecisionMessage] = useState("");
+  /** 운영진 전체의 서류 평가 목록과 평균입니다. 조회 전이거나 최초 조회에 실패하면 null입니다. */
   const [documentScoreDetail, setDocumentScoreDetail] =
     useState<AdminDocumentScoresDetailResponse | null>(null);
+  /** 점수 현황의 최초 조회나 저장 직후 재조회가 실패했는지 나타냅니다. */
+  const [isScoreDetailFailed, setIsScoreDetailFailed] = useState(false);
+  /** 연속 저장 시 가장 마지막 점수 현황 응답만 반영하기 위한 조회 차수입니다. */
+  const scoreDetailRequestRef = useRef(0);
+  /** 본문이 화면에 남아 있는지 나타냅니다. 지원서 전환 후 도착한 응답의 상태 갱신과 재조회를 막습니다. */
+  const isMountedRef = useRef(false);
   const canManageDocumentPendingDecision = isAdmin;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
 
+    /** 지원서와 평가 정보를 조회합니다. 화면을 벗어난 뒤 도착한 응답은 버립니다. */
     const load = async () => {
-      setIsLoading(true);
-      setDetailError("");
-      setScoreError("");
-      setSaveMessage("");
-      setPendingDecisionMessage("");
-
       try {
         const detailResponse = await getAdminApplicationDetail(applicationId);
         if (!mounted) return;
@@ -143,40 +236,27 @@ export default function ApplicationDetailPage({
           setIsAdmin(false);
         }
 
-        if (isDraft) {
-          setScores({});
-          setComment("");
-          setDocumentScoreDetail(null);
-          return;
-        }
+        if (isDraft) return;
 
         const [myScoreResult, scoreDetailResult] = await Promise.allSettled([
-          getMyAdminDocumentScores(applicationId),
+          loadMyDocumentScoreForm(applicationId),
           getAdminDocumentScoresDetail(applicationId),
         ]);
 
         if (!mounted) return;
 
         if (myScoreResult.status === "fulfilled") {
-          setScores(
-            Object.fromEntries(
-              myScoreResult.value.scores.map((item) => [item.questionId, item.score]),
-            ) as Record<number, number>,
-          );
-          setComment(myScoreResult.value.comment ?? "");
+          setScores(myScoreResult.value.scores);
+          setComment(myScoreResult.value.comment);
+          setMyScoreStatus("ready");
         } else {
-          setScores({});
-          setComment("");
-          setScoreError(
-            "내 점수 정보를 불러오지 못했습니다. 점수 매기기 탭에서 다시 시도해 주세요.",
-          );
+          setMyScoreStatus("failed");
         }
 
         if (scoreDetailResult.status === "fulfilled") {
           setDocumentScoreDetail(scoreDetailResult.value);
         } else {
-          setDocumentScoreDetail(null);
-          setScoreError("운영진 점수 현황을 불러오지 못했습니다.");
+          setIsScoreDetailFailed(true);
         }
       } catch {
         if (!mounted) return;
@@ -193,44 +273,110 @@ export default function ApplicationDetailPage({
     };
   }, [applicationId]);
 
+  /** 문항별 답변, 허용 최대 점수, 현재 입력값입니다. 입력하지 않은 점수는 빈 문자열로 둡니다. */
   const scoredQuestions = useMemo(() => {
     if (!detail) return [];
-    return detail.answers.map((answer) => ({
+    return detail.answers.map((answer, index) => ({
       questionId: answer.questionId,
       content: answer.content,
       answer: answer.answer,
-      score: scores[answer.questionId] ?? 0,
+      value: scores[answer.questionId] ?? "",
+      maxScore: getDocumentQuestionMaxScore(index),
     }));
   }, [detail, scores]);
+  /** 평가할 수 없는 임시저장 지원서인지 나타냅니다. */
   const isDraftApplication = isDraftApplicationStatus(detail?.status);
+  /** 내 점수를 조회한 제출 완료 지원서만 편집할 수 있으며, 저장 중에는 입력을 잠급니다. */
+  const canEditScores =
+    myScoreStatus === "ready" && !isDraftApplication && !isSaving;
+  /** 저장할 문항이 있는 편집 가능한 상태입니다. 버튼과 저장 핸들러가 함께 사용합니다. */
+  const canSaveScores = canEditScores && scoredQuestions.length > 0;
 
-  const handleSave = async () => {
-    if (!detail || isSaving || isDraftApplication) return;
-    setIsSaving(true);
-    setSaveMessage("");
-    setScoreError("");
+  /** 내 점수만 다시 조회하며, 성공해야 입력과 저장을 허용합니다. */
+  const handleRetryMyScores = async () => {
+    if (myScoreStatus !== "failed") return;
+    setMyScoreStatus("loading");
 
     try {
-      await upsertMyAdminDocumentScores(applicationId, {
-        scores: scoredQuestions.map((item) => ({
-          questionId: item.questionId,
-          score: item.score,
-        })),
-        comment,
-      });
-      setSaveMessage("점수를 저장했습니다.");
+      const form = await loadMyDocumentScoreForm(applicationId);
+      if (!isMountedRef.current) return;
+      setScores(form.scores);
+      setComment(form.comment);
+      setMyScoreStatus("ready");
     } catch {
-      setScoreError("점수 저장에 실패했습니다.");
-    } finally {
-      setIsSaving(false);
+      if (!isMountedRef.current) return;
+      setMyScoreStatus("failed");
     }
   };
 
+  /** 저장 결과가 반영된 운영진 점수 현황을 조회합니다. 실패하면 기존 현황을 유지하고 안내합니다. */
+  const refreshScoreDetail = async () => {
+    scoreDetailRequestRef.current += 1;
+    const request = scoreDetailRequestRef.current;
+
+    try {
+      const response = await getAdminDocumentScoresDetail(applicationId);
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
+      setDocumentScoreDetail(response);
+      setIsScoreDetailFailed(false);
+    } catch {
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
+      setIsScoreDetailFailed(true);
+    }
+  };
+
+  /**
+   * 모든 문항이 허용 범위의 정수일 때만 평가를 저장하고 점수 현황을 갱신합니다.
+   * 저장에 실패하면 입력한 점수와 의견을 그대로 유지합니다.
+   */
+  const handleSave = async () => {
+    if (!canSaveScores) return;
+    setSaveMessage("");
+    setSaveError("");
+
+    const inputError = getScoreInputError(scoredQuestions);
+    setShowInputErrors(inputError !== null);
+    if (inputError) {
+      setSaveError(inputError);
+      return;
+    }
+
+    setIsSaving(true);
+
+    try {
+      const response = await upsertMyAdminDocumentScores(applicationId, {
+        scores: scoredQuestions.map((item) => ({
+          questionId: item.questionId,
+          score: Number(item.value),
+        })),
+        comment,
+      });
+      const responseError = getScoreSaveResponseError(response);
+      if (responseError) {
+        if (isMountedRef.current) setSaveError(responseError);
+        return;
+      }
+    } catch (error) {
+      if (!isMountedRef.current) return;
+      setSaveError(getScoreSaveErrorMessage(error));
+      return;
+    } finally {
+      if (isMountedRef.current) setIsSaving(false);
+    }
+
+    // 지원서를 전환했더라도 목록의 평균 점수는 저장 결과에 맞게 갱신합니다.
+    onStatusUpdated?.();
+    if (!isMountedRef.current) return;
+    setSaveMessage("점수를 저장했습니다.");
+    await refreshScoreDetail();
+  };
+
+  /** 현재 지원서를 서류 예비 합격으로 처리하거나 취소합니다. */
   const handlePendingDecision = async (decision: "PASS" | "FAIL") => {
     if (!detail || !isAdmin || isPendingDecisionLoading || isDraftApplication) return;
     setIsPendingDecisionLoading(true);
     setPendingDecisionMessage("");
-    setScoreError("");
+    setPendingDecisionError("");
 
     try {
       await postAdminDocumentPendingDecision({
@@ -238,16 +384,19 @@ export default function ApplicationDetailPage({
         passIds: decision === "PASS" ? [detail.applicationId] : [],
         failIds: decision === "FAIL" ? [detail.applicationId] : [],
       });
+      // 지원서를 전환했더라도 목록에는 처리 결과를 반영합니다.
+      onStatusUpdated?.();
+      if (!isMountedRef.current) return;
       setPendingDecisionMessage(
         decision === "PASS"
           ? "서류 예비 합격으로 처리했습니다."
           : "서류 예비 합격을 취소했습니다.",
       );
-      onStatusUpdated?.();
     } catch {
-      setScoreError("서류 예비 합격 처리에 실패했습니다.");
+      if (!isMountedRef.current) return;
+      setPendingDecisionError("서류 예비 합격 처리에 실패했습니다.");
     } finally {
-      setIsPendingDecisionLoading(false);
+      if (isMountedRef.current) setIsPendingDecisionLoading(false);
     }
   };
 
@@ -288,7 +437,7 @@ export default function ApplicationDetailPage({
           <button
             key={tab}
             type="button"
-            onClick={() => setActiveTab(tab)}
+            onClick={() => onTabChange(tab)}
             disabled={isDraftApplication && tab !== "document"}
             className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
               activeTab === tab
@@ -389,9 +538,30 @@ export default function ApplicationDetailPage({
               주세요.
             </p>
           )}
+          {!isDraftApplication && myScoreStatus !== "ready" && (
+            <div
+              role="alert"
+              className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-[#5d6473] bg-[#404654] px-4 py-3 text-sm text-[#ff9ea8]"
+            >
+              <p>{MY_SCORE_LOAD_ERROR}</p>
+              <button
+                type="button"
+                onClick={handleRetryMyScores}
+                disabled={myScoreStatus === "loading"}
+                className="rounded-md bg-[#565f70] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                다시 시도
+              </button>
+            </div>
+          )}
           <div className="space-y-8">
             {scoredQuestions.map((item, index) => {
-              const maxScore = getDocumentQuestionMaxScore(index);
+              /** 문항 라벨과 입력란을 연결하는 ID입니다. */
+              const inputId = `document-score-${item.questionId}`;
+              /** 저장 시도 후에도 남아 있는 미입력 또는 허용 범위 밖의 점수인지 나타냅니다. */
+              const isInvalid =
+                showInputErrors &&
+                parseScoreInput(item.value, item.maxScore) === null;
 
               return (
                 <article key={item.questionId} className="space-y-3">
@@ -402,27 +572,28 @@ export default function ApplicationDetailPage({
                     {item.answer}
                   </p>
                   <div className="flex items-center gap-3">
-                    <label className="text-sm text-gray-3">
-                      문항 점수 (최대 {maxScore}점)
+                    <label htmlFor={inputId} className="text-sm text-gray-3">
+                      문항 점수 (최대 {item.maxScore}점)
                     </label>
                     <input
-                      type="number"
-                      min={0}
-                      max={maxScore}
-                      step={1}
-                      value={item.score}
-                      disabled={isDraftApplication}
+                      id={inputId}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={item.value}
+                      disabled={!canEditScores}
+                      aria-invalid={isInvalid}
                       onChange={(event) => {
-                        const numeric = Number(event.target.value);
-                        const next = Number.isFinite(numeric)
-                          ? Math.max(0, Math.min(maxScore, numeric))
-                          : 0;
+                        const { value } = event.target;
                         setScores((prev) => ({
                           ...prev,
-                          [item.questionId]: next,
+                          [item.questionId]: value,
                         }));
+                        setSaveMessage("");
                       }}
-                      className="h-9 w-24 rounded-md border border-[#666d7d] bg-[#505767] px-3 text-sm outline-none focus:border-main-1"
+                      className={`h-9 w-24 rounded-md border bg-[#505767] px-3 text-sm outline-none focus:border-main-1 disabled:opacity-60 ${
+                        isInvalid ? "border-[#ff9ea8]" : "border-[#666d7d]"
+                      }`}
                     />
                   </div>
                 </article>
@@ -436,10 +607,13 @@ export default function ApplicationDetailPage({
             <h3 className="text-[22px] font-semibold">총평 코멘트</h3>
             <textarea
               value={comment}
-              onChange={(event) => setComment(event.target.value)}
+              onChange={(event) => {
+                setComment(event.target.value);
+                setSaveMessage("");
+              }}
               rows={5}
               placeholder="코멘트를 입력해 주세요."
-              disabled={isDraftApplication}
+              disabled={!canEditScores}
               className="w-full resize-none rounded-xl border border-[#62697A] bg-[#4C5262] p-4 text-sm text-white placeholder:text-gray-4 outline-none focus:border-main-1"
             />
           </div>
@@ -448,12 +622,17 @@ export default function ApplicationDetailPage({
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || isDraftApplication}
+              disabled={!canSaveScores}
               className="rounded-lg bg-main-1 px-10 py-3 text-sm font-semibold disabled:opacity-60"
             >
               {isSaving ? "저장 중..." : "점수 저장"}
             </button>
           </div>
+          {saveError && (
+            <p role="alert" className="mt-4 text-center text-sm text-[#ff9ea8]">
+              {saveError}
+            </p>
+          )}
         </div>
       )}
 
@@ -524,7 +703,14 @@ export default function ApplicationDetailPage({
         </div>
       )}
 
-      {scoreError && <p className="mt-4 text-sm text-[#ff9ea8] print:hidden">{scoreError}</p>}
+      {isScoreDetailFailed && (
+        <p className="mt-4 text-sm text-[#ff9ea8] print:hidden">
+          {SCORE_DETAIL_LOAD_ERROR}
+        </p>
+      )}
+      {pendingDecisionError && (
+        <p className="mt-4 text-sm text-[#ff9ea8] print:hidden">{pendingDecisionError}</p>
+      )}
       {saveMessage && <p className="mt-2 text-sm text-[#8fd3ff] print:hidden">{saveMessage}</p>}
       {pendingDecisionMessage && (
         <p className="mt-2 text-sm text-[#8fd3ff] print:hidden">{pendingDecisionMessage}</p>
