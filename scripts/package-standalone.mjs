@@ -1,4 +1,18 @@
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 
@@ -56,8 +70,44 @@ export function isEnvFilePath(filePath) {
 }
 
 /**
+ * 파일의 논리 경로, 실제 경로, 그 사이에 거치는 링크 경로 중 하나라도 `.env*`를 지나는지 확인합니다.
+ * ZIP에는 링크 이름만 남아 완성된 뒤에는 원본을 알 수 없으므로, 복사와 수집 단계에서 이 검사로 막아야 합니다.
+ * 모든 경로는 기준 폴더에 대한 상대 경로로 판정해, 저장소의 상위 폴더 이름 때문에 정상 파일이 제외되지 않게 합니다.
+ *
+ * @param {string} rootDir 판정 기준이 되는 폴더
+ * @param {string} sourcePath 검사할 파일, 폴더 또는 링크의 경로
+ * @returns {boolean} 환경 파일이거나 환경 파일·폴더로 이어지면 true
+ * @throws {Error} 대상이 없는 링크이거나 링크가 순환하면 던집니다.
+ */
+export function leadsToEnvFile(rootDir, sourcePath) {
+  const realRoot = realpathSync.native(rootDir);
+  const realPath = realpathSync.native(sourcePath);
+
+  if (isEnvFilePath(path.relative(realRoot, realPath))) {
+    return true;
+  }
+
+  // 링크에 적힌 경로는 논리 경로와 실제 경로 중 어느 쪽 표기인지 알 수 없어 두 기준으로 모두 판정합니다.
+  let currentPath = path.resolve(sourcePath);
+
+  while (true) {
+    const visitedPath = currentPath;
+
+    if ([rootDir, realRoot].every((base) => isEnvFilePath(path.relative(base, visitedPath)))) {
+      return true;
+    }
+    if (!lstatSync(currentPath).isSymbolicLink()) {
+      return false;
+    }
+
+    // 상대 링크는 링크가 실제로 놓인 폴더를 기준으로 해석해야 링크된 폴더 안에서도 올바른 대상을 찾습니다.
+    currentPath = path.resolve(realpathSync.native(path.dirname(currentPath)), readlinkSync(currentPath));
+  }
+}
+
+/**
  * 폴더의 모든 파일을 ZIP 엔트리로 수집하면서 `.env*`를 제외합니다.
- * 심볼릭 링크는 압축 해제 환경에서 깨지지 않도록 실제 파일 내용으로 수집합니다.
+ * 심볼릭 링크와 정션은 압축 해제 환경에서 깨지지 않도록 실제 파일 내용으로 수집하되, `.env*`로 이어지면 제외합니다.
  *
  * @param {string} rootDir ZIP 루트가 될 폴더
  * @returns {{ files: ArchiveFile[], excluded: string[] }} 압축할 파일과 제외한 환경 파일의 ZIP 내부 경로
@@ -69,12 +119,14 @@ export function collectArchiveFiles(rootDir) {
   const excluded = [];
 
   /**
+   * 폴더를 재귀적으로 탐색해 `files`와 `excluded`에 결과를 추가합니다.
+   *
    * @param {string} directory 현재 탐색할 폴더
    * @param {string} prefix ZIP 내부의 상위 경로
    * @param {string[]} ancestors 순환 링크를 감지하기 위한 상위 폴더의 실제 경로
    */
   function visit(directory, prefix, ancestors) {
-    const realDirectory = realpathSync(directory);
+    const realDirectory = realpathSync.native(directory);
 
     if (ancestors.includes(realDirectory)) {
       throw new Error(`순환 링크가 있어 패키징할 수 없습니다: ${directory}`);
@@ -84,8 +136,7 @@ export function collectArchiveFiles(rootDir) {
       const sourcePath = path.join(directory, entryName);
       const name = `${prefix}${entryName}`;
 
-      // 이름만 바꾼 링크가 환경 파일을 가리키는 경우도 막기 위해 실제 파일명까지 확인합니다.
-      if (isEnvFilePath(entryName) || isEnvFilePath(path.basename(realpathSync(sourcePath)))) {
+      if (leadsToEnvFile(rootDir, sourcePath)) {
         excluded.push(name);
       } else if (statSync(sourcePath).isDirectory()) {
         visit(sourcePath, `${name}/`, [...ancestors, realDirectory]);
@@ -130,7 +181,11 @@ export function writeZip(zipPath, files) {
   const centralRecords = [];
   let offset = 0;
 
-  /** @param {Buffer} chunk ZIP 끝에 이어서 기록할 내용 */
+  /**
+   * 내용을 ZIP 끝에 이어서 기록하고 다음 엔트리의 시작 위치를 갱신합니다.
+   *
+   * @param {Buffer} chunk 기록할 내용
+   */
   const append = (chunk) => {
     let written = 0;
     while (written < chunk.length) {
@@ -288,7 +343,7 @@ export function packageStandalone(rootDir = REPO_ROOT) {
       rmSync(target, { recursive: true, force: true });
       cpSync(source, target, {
         recursive: true,
-        filter: (sourcePath) => !isEnvFilePath(path.relative(source, sourcePath)),
+        filter: (sourcePath) => !leadsToEnvFile(rootDir, sourcePath),
       });
     }
   }

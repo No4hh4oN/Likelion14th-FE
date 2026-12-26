@@ -15,9 +15,16 @@ import {
   writeZip,
 } from "./package-standalone.mjs";
 
+/** 테스트마다 새로 만들고 끝나면 삭제하는 임시 저장소 루트입니다. */
 let rootDir: string;
 
-/** 임시 저장소에 상위 폴더까지 만들어 테스트 파일을 기록합니다. */
+/**
+ * 임시 저장소에 상위 폴더까지 만들어 테스트 파일을 기록합니다.
+ *
+ * @param relativePath 임시 저장소 루트 기준 파일 경로
+ * @param content 파일 내용. 생략하면 경로를 그대로 기록해 파일을 구분할 수 있게 합니다.
+ * @returns 기록한 파일의 절대 경로
+ */
 function writeFixture(relativePath: string, content = relativePath) {
   const filePath = path.join(rootDir, relativePath);
   mkdirSync(path.dirname(filePath), { recursive: true });
@@ -85,6 +92,63 @@ describe("collectArchiveFiles", () => {
     symlinkSync(rootDir, path.join(rootDir, "real", "loop"), "junction");
     expect(() => collectArchiveFiles(rootDir)).toThrow("순환 링크");
   });
+
+  it("링크 대상의 상위 폴더가 .env*이면 링크 이름과 관계없이 제외한다", () => {
+    writeFixture(".env.folder/sub/item.txt");
+    writeFixture("standalone/server.js");
+    symlinkSync(path.join(rootDir, ".env.folder", "sub"), path.join(rootDir, "standalone", "linked"), "junction");
+
+    const { files, excluded } = collectArchiveFiles(path.join(rootDir, "standalone"));
+
+    expect(files.map(({ name }) => name)).toEqual(["server.js"]);
+    expect(excluded).toEqual(["linked"]);
+  });
+
+  it("다른 이름의 폴더로 이어지는 .env* 링크를 거쳐도 제외한다", () => {
+    writeFixture("secrets/sub/item.txt");
+    writeFixture("standalone/server.js");
+    symlinkSync(path.join(rootDir, "secrets"), path.join(rootDir, ".env.alias"), "junction");
+    symlinkSync(path.join(rootDir, ".env.alias"), path.join(rootDir, "standalone", "direct"), "junction");
+    symlinkSync(path.join(rootDir, ".env.alias", "sub"), path.join(rootDir, "standalone", "nested"), "junction");
+
+    const { files, excluded } = collectArchiveFiles(path.join(rootDir, "standalone"));
+
+    expect(files.map(({ name }) => name)).toEqual(["server.js"]);
+    expect(excluded).toEqual(["direct", "nested"]);
+  });
+
+  // Windows에서는 상대 심볼릭 링크 생성에 별도 권한이 필요해 권한이 있을 때만 검사합니다.
+  it("링크된 폴더 안의 상대 링크를 실제 위치 기준으로 해석한다", ({ skip }) => {
+    writeFixture("packages/shared.txt");
+    writeFixture("packages/.env.local");
+    writeFixture("packages/lib/index.js");
+    writeFixture("standalone/server.js");
+    try {
+      symlinkSync("../shared.txt", path.join(rootDir, "packages", "lib", "shared.txt"), "file");
+      symlinkSync("../.env.local", path.join(rootDir, "packages", "lib", "config.txt"), "file");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") skip("심볼릭 링크 생성 권한이 없습니다.");
+      throw error;
+    }
+    symlinkSync(path.join(rootDir, "packages", "lib"), path.join(rootDir, "standalone", "linked"), "junction");
+
+    const { files, excluded } = collectArchiveFiles(path.join(rootDir, "standalone"));
+
+    expect(files.map(({ name }) => name)).toEqual(["linked/index.js", "linked/shared.txt", "server.js"]);
+    expect(excluded).toEqual(["linked/config.txt"]);
+  });
+
+  it("저장소의 상위 폴더 이름이 .env로 시작해도 정상 파일과 링크는 수집한다", () => {
+    writeFixture(".env-workspace/repo/standalone/server.js");
+    writeFixture(".env-workspace/repo/packages/lib/index.js");
+    const standaloneDir = path.join(rootDir, ".env-workspace", "repo", "standalone");
+    symlinkSync(path.join(rootDir, ".env-workspace", "repo", "packages", "lib"), path.join(standaloneDir, "lib"), "junction");
+
+    const { files, excluded } = collectArchiveFiles(standaloneDir);
+
+    expect(files.map(({ name }) => name)).toEqual(["lib/index.js", "server.js"]);
+    expect(excluded).toEqual([]);
+  });
 });
 
 describe("verifyArchive", () => {
@@ -137,6 +201,21 @@ describe("packageStandalone", () => {
     ]);
     expect(excluded).toEqual([".env", ".env.production", "nested/.env.local"]);
     expect(existsSync(path.join(rootDir, ".next/standalone/.env.production"))).toBe(true);
+  });
+
+  it("public과 standalone의 링크가 .env* 하위 폴더를 가리키면 ZIP에 넣지 않는다", () => {
+    writeFixture(".next/standalone/server.js");
+    writeFixture(".next/static/app.js");
+    writeFixture("public/logo.svg");
+    const secretPath = writeFixture(".env.folder/sub/item.txt");
+    symlinkSync(path.dirname(secretPath), path.join(rootDir, "public", "linked"), "junction");
+    symlinkSync(path.dirname(secretPath), path.join(rootDir, ".next", "standalone", "linked"), "junction");
+
+    const { zipPath, excluded } = packageStandalone(rootDir);
+
+    expect(readZipEntryNames(zipPath).sort()).toEqual([".next/static/app.js", "public/logo.svg", "server.js"]);
+    expect(excluded).toContain("linked");
+    expect(existsSync(secretPath)).toBe(true);
   });
 
   it("빌드 결과가 없으면 이전 ZIP을 남기지 않고 실패한다", () => {

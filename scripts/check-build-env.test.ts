@@ -44,6 +44,12 @@ describe("findBuildEnvProblems", () => {
 });
 
 describe("패키지 메타데이터", () => {
+  /**
+   * 저장소 루트의 JSON 파일을 읽어 실제 배포 메타데이터를 검사할 수 있게 합니다.
+   *
+   * @param name 저장소 루트 기준 JSON 파일명
+   * @returns 파싱한 JSON 내용
+   */
   const readJson = (name: string) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), "utf8"));
 
   it("engines.node와 사전 검사의 최소 버전이 같고 잠금 파일과 일치한다", () => {
