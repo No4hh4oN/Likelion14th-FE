@@ -214,6 +214,7 @@ export default function BabyLionsProjectDetailPage({
     setMessage("");
     setError("");
 
+    /** 기간이 올바르지 않을 때 저장을 막고 표시할 안내 문구입니다. 올바르면 null입니다. */
     const periodError = getProjectPeriodError(editForm.startDate, editForm.endDate);
     setFormError(periodError ?? "");
     if (periodError) return;
@@ -402,6 +403,7 @@ export default function BabyLionsProjectDetailPage({
                 <legend className="text-sm text-gray-3">첨부 파일</legend>
                 <ul className="mt-1 space-y-2">
                   {detail.files.map((file) => {
+                    /** 저장할 때 삭제하도록 선택한 파일인지 나타냅니다. */
                     const isDeleteSelected = editForm.deleteFileIds.includes(file.fileId);
 
                     return (

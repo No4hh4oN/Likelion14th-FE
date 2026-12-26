@@ -93,6 +93,7 @@ export default function BabyLionsProjectsPage() {
     setCreateMessage("");
     setError("");
 
+    /** 기간이 올바르지 않을 때 생성을 막고 표시할 안내 문구입니다. 올바르면 null입니다. */
     const periodError = getProjectPeriodError(form.startDate, form.endDate);
     setFormError(periodError ?? "");
     if (periodError) return;

@@ -1,5 +1,4 @@
 import type { ProjectTrack, SubmissionStatus } from "./types";
-import { fromLocalDateTimeInputValue } from "./utils";
 
 /** 과제 트랙 코드별 화면 표시 이름입니다. */
 const PROJECT_TRACK_LABELS: Record<ProjectTrack, string> = {
@@ -60,15 +59,27 @@ export function getSubmissionStatusLabel(status: string): string {
   return SUBMISSION_STATUS_LABELS[status as SubmissionStatus] ?? UNKNOWN_LABEL;
 }
 
+/** datetime-local 입력값의 연, 월, 일, 시, 분을 나누는 형식입니다. */
+const INPUT_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
 /**
- * datetime-local 입력값을 한국 시간 기준 시각으로 변환합니다.
- * 브라우저 시간대에 따라 기간 비교 결과가 달라지지 않도록 +09:00을 명시합니다.
+ * 한국 시간 datetime-local 입력값을 서로 비교할 수 있는 숫자로 변환합니다.
+ * 브라우저 시간대의 영향을 받지 않도록 입력한 연·월·일·시·분을 그대로 UTC로 계산하므로,
+ * 실제 시각이 아니라 입력값끼리의 순서 비교에만 사용해야 합니다.
  *
- * @param value datetime-local 입력값
- * @returns 밀리초 시각. 날짜로 해석할 수 없으면 NaN
+ * @param value datetime-local 입력값(YYYY-MM-DDTHH:mm)
+ * @returns 비교용 밀리초 값. 형식이 다르거나 2월 30일처럼 존재하지 않는 날짜와 시각이면 NaN
  */
-function parseKstInputTime(value: string): number {
-  return Date.parse(`${fromLocalDateTimeInputValue(value)}+09:00`);
+function parseInputTime(value: string): number {
+  /** 형식이 맞을 때 연, 월, 일, 시, 분을 순서대로 담은 결과입니다. */
+  const match = INPUT_TIME_PATTERN.exec(value);
+  if (!match) return Number.NaN;
+
+  const [year, month, day, hour, minute] = match.slice(1).map(Number);
+  /** 범위를 벗어난 값은 Date.UTC가 다음 날짜나 시각으로 보정한 결과입니다. */
+  const time = Date.UTC(year, month - 1, day, hour, minute);
+
+  return new Date(time).toISOString().slice(0, 16) === value ? time : Number.NaN;
 }
 
 /**
@@ -79,7 +90,7 @@ function parseKstInputTime(value: string): number {
  * @returns 저장을 차단할 안내 문구. 올바른 기간이면 null. 두 시각이 같거나 날짜가 유효하지 않아도 차단합니다.
  */
 export function getProjectPeriodError(startDate: string, endDate: string): string | null {
-  return parseKstInputTime(endDate) > parseKstInputTime(startDate)
+  return parseInputTime(endDate) > parseInputTime(startDate)
     ? null
     : "마감일은 시작일 이후로 설정해 주세요.";
 }

@@ -92,6 +92,7 @@ export default function BabyLionsSubmissionDetailPage({
     setMessage("");
     setError("");
 
+    /** 반려 사유가 없을 때 저장을 막고 표시할 안내 문구입니다. 저장할 수 있으면 null입니다. */
     const rejectReasonError = getRejectReasonError(approved, feedbackText);
     setFormError(rejectReasonError ?? "");
     if (rejectReasonError) return;
