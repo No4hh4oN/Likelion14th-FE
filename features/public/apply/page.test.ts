@@ -376,6 +376,38 @@ describe("초기 조회", () => {
     expect(getDocumentQuestions).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["미래 시작·잘못된 종료", "2098-02-01T09:00:00", "2098-02-29T10:00:00"],
+    ["지난 시작·잘못된 종료", "2020-01-01T00:00:00", "2099-02-30T00:00:00"],
+    ["잘못된 시작·미래 종료", "invalid", "2099-12-31T23:59:59"],
+    ["빈 시작과 종료", "", ""],
+    ["시작과 종료가 뒤바뀜", "2099-12-31T23:59:59", "2020-01-01T00:00:00"],
+    ["시작과 종료가 같음", "2020-01-01T00:00:00", "2020-01-01T00:00:00"],
+  ])("모집 기간이 유효하지 않으면(%s) 질문을 조회하지 않고 작성을 막는다", async (_name, startAt, endAt) => {
+    vi.mocked(getActiveRecruitment).mockResolvedValue({ ...recruitment, startAt, endAt });
+    await renderPage();
+    expect(getText()).toMatch(/^현재는 지원 기간이 아닙니다\.모집 기간: /);
+    expect(getText()).not.toMatch(/Invalid|NaN/);
+    expect(getDocumentQuestions).not.toHaveBeenCalled();
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it("종료 직전까지 질문을 조회하고 종료 시각부터는 결과 화면으로 보낸다", async () => {
+    /** 한국 시간 2099년 12월 31일 23시 59분 59초인 종료 시각(ms)입니다. */
+    const end = Date.parse("2099-12-31T14:59:59Z");
+    /** 화면이 지원 기간과 비교하는 현재 시각입니다. */
+    const clock = vi.spyOn(Date, "now").mockReturnValue(end - 1);
+    await renderPage();
+    expect(getDocumentQuestions).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+
+    clock.mockReturnValue(end);
+    await changeToken(createToken({ loginId: "lee" }));
+    clock.mockRestore();
+    expect(getDocumentQuestions).toHaveBeenCalledTimes(1);
+    expect(navigation.replace.mock.calls).toEqual([["/14/result?recruitmentId=7"]]);
+  });
+
   it("신규 작성이면 질문을 순서대로 표시하고 질문이 있는 첫 파트를 선택한다", async () => {
     await renderPage();
     expect(getAnswers()).toEqual(["", "", "", ""]);

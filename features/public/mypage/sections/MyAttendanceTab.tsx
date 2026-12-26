@@ -56,6 +56,7 @@ const ATTENDANCE_SUMMARY_CARD_CLASS_NAME: Record<AttendanceStatus, string> = {
  * @returns 날짜 입력란에 넣을 시작일과 종료일
  */
 function buildDefaultAttendanceRange(now: Date = new Date()) {
+  /** 조회 기간의 기준이 되는 한국 시간 오늘 날짜입니다. */
   const { year, month, day } = getKstTodayParts(now);
 
   return {

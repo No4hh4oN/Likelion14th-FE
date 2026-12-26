@@ -26,6 +26,9 @@ import {
 import HistorySection from "@/features/public/mypage/sections/HistorySection";
 import MyAssignmentsTab from "@/features/public/mypage/sections/MyAssignmentsTab";
 import MyAttendanceTab from "@/features/public/mypage/sections/MyAttendanceTab";
+import { getInterviewSlots } from "@/features/public/result/api";
+import ResultEntryPage from "@/features/public/result/ResultEntryPage";
+import PassedSection from "@/features/public/result/sections/PassedSection";
 import ReservedSection from "@/features/public/result/sections/ReservedSection";
 
 /** 화면이 보내는 요청에 응답하는 HTTP 경계 대역입니다. */
@@ -275,6 +278,61 @@ describe("서버 일시 표시", () => {
     expect(isCommonSpaceNoticeNew("2026-03-15T00:00:00", now)).toBe(true);
     expect(isCommonSpaceNoticeNew("2026-03-15T00:00:01", now)).toBe(false);
   });
+
+  it.each([
+    ["2026-03-13T10:00:00", "3월 13일 10시"],
+    ["2026-03-13T10:30:00", "3월 13일 10:30"],
+    [null, "추후 공지"],
+    ["  ", "추후 공지"],
+    ["invalid", "-"],
+    ["2026-02-30T10:00:00", "-"],
+  ])("발표 시각 %j를 %s로 표시해 미정과 잘못된 값을 구분한다", async (docResultAt, expected) => {
+    responses = {
+      "/recruitments/active": { recruitmentId: 1 },
+      "/recruitments/1": { generation: 14, docResultAt },
+      "/me/recruitments/1/dashboard": { myApplication: null, documentResult: { visible: false } },
+    };
+    await render(createElement(ResultEntryPage));
+    expect([...container.querySelectorAll("p")].map((element) => element.textContent)).toContain(
+      `1차 발표 : ${expected}`,
+    );
+  });
+
+  it.each(["0001-03-15", "0099-12-31", "2026-03-15"])(
+    "%s 면접 슬롯도 달력 42칸을 채우고 그 날짜를 선택한다",
+    async (day) => {
+      responses["/recruitments/1/interview-slots"] = {
+        canReserveInterview: true,
+        slots: [
+          { slotId: 1, startAt: `${day}T14:00:00`, endAt: `${day}T14:10:00`, capacity: 1, reservedCount: 0 },
+        ],
+      };
+      const { slots } = await getInterviewSlots(1);
+      const props = {
+        slots,
+        slotViewState: "SELECTABLE",
+        reservation: null,
+        isReloadingSlots: false,
+        isReserving: false,
+        reserveErrorMessage: "",
+        reserveSuccessMessage: "",
+        onReserve: async () => {},
+        onRetryLoadSlots: async () => {},
+      } as const;
+      const text = await render(createElement(PassedSection, props));
+      /** 일자 숫자만 적힌 달력 칸입니다. */
+      const cells = [...container.querySelectorAll("button")].filter((button) =>
+        /^\d{1,2}$/.test(button.textContent ?? ""),
+      );
+
+      expect(text).not.toContain("NaN");
+      expect(text).toContain("14:00");
+      expect(cells).toHaveLength(42);
+      expect(cells.filter((cell) => !cell.disabled).map((cell) => cell.textContent)).toEqual([
+        String(Number(day.slice(-2))),
+      ]);
+    },
+  );
 
   it.each(["", null, "invalid", "2026-02-30T10:00:00"])(
     "%j는 Invalid Date나 보정된 날짜 대신 -로 표시한다",

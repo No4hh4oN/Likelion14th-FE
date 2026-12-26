@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
+import { parseRecruitmentPeriod } from "@/features/public/useActiveRecruitment";
 import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
-import { toKstTimestamp } from "@/lib/dateTime";
 import { getUploadErrorMessage } from "@/lib/uploadValidation";
 import { getAccountKey } from "../accountKey";
 import {
@@ -220,23 +220,23 @@ export function useApplicationSession(
           return;
         }
 
-        /** 지원 시작 시각(ms)입니다. */
-        const start = toKstTimestamp(recruitment.startAt);
-        /** 지원 종료 시각(ms)입니다. */
-        const end = toKstTimestamp(recruitment.endAt);
+        /** 유효한 지원 기간입니다. 시작·종료 중 하나라도 잘못됐거나 순서가 맞지 않으면 null입니다. */
+        const period = parseRecruitmentPeriod(
+          recruitment.startAt,
+          recruitment.endAt,
+        );
         /** 지원 기간과 비교할 현재 시각(ms)입니다. */
         const now = Date.now();
 
-        if (Number.isFinite(start) && Number.isFinite(end)) {
-          if (now < start) {
-            setPageStatus("closed");
-            return;
-          }
+        // 기간을 확인할 수 없으면 모집 중으로 단정하지 않고 시작 전과 같이 작성을 막습니다.
+        if (!period || now < period.start) {
+          setPageStatus("closed");
+          return;
+        }
 
-          if (now > end) {
-            router.replace(resultHref);
-            return;
-          }
+        if (now >= period.end) {
+          router.replace(resultHref);
+          return;
         }
 
         /** 현재 모집의 서류 질문입니다. */

@@ -140,6 +140,7 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
     };
   }, []);
 
+  /** 임시저장을 제외하고 최근에 수정한 순서로 정렬한 지원 이력입니다. */
   const visibleRecords = useMemo(() => {
     return historyItems
       .filter((item) => item.status !== "DRAFT")
@@ -219,6 +220,13 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
   const shouldShowScrollHint =
     isHistoryTableScrollable && !hasScrolledHistoryTable;
 
+  /**
+   * 지원 이력 한 줄에 수정 버튼과 결과 확인 버튼을 표시할지 판단합니다.
+   *
+   * @param record 확인할 지원 이력
+   * @param stage 서류 줄인지 면접 줄인지 여부
+   * @returns 버튼별 표시 여부. 발표 시각이나 서버 시각을 해석할 수 없으면 발표 전으로 봅니다.
+   */
   const getActionVisibility = (
     record: ApplicationHistoryItem,
     stage: HistoryDisplayStage,
@@ -229,8 +237,11 @@ export default function HistorySection({ onBack }: HistorySectionProps) {
     const normalizedStatus = getNormalizedStatus(record);
     const hasFinalResult = normalizedStatus.startsWith("FINAL_");
     const canShowResultByDashboard = dashboard?.documentResult.visible === true;
+    /** 서류 결과 발표 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
     const docResultAt = toKstTimestamp(recruitmentDetail?.docResultAt);
+    /** 최종 결과 발표 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
     const finalResultAt = toKstTimestamp(recruitmentDetail?.finalResultAt);
+    /** 기기 시계 대신 발표 여부를 판단할 서버 시각(ms)입니다. 해석할 수 없으면 NaN입니다. */
     const serverTime = toKstTimestamp(
       recruitmentDetail?.serverTime ?? dashboard?.serverTime,
     );

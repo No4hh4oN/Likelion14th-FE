@@ -178,13 +178,16 @@ export function formatDateTimeRangeLabel(
   startAt: string,
   endAt: string,
 ): string {
+  /** 한국 시간 기준 시작 일시입니다. */
   const start = getKstDateTimeParts(startAt);
+  /** 한국 시간 기준 종료 일시입니다. */
   const end = getKstDateTimeParts(endAt);
 
   if (!start || !end) {
     return `${formatDateTimeLabel(startAt)} - ${formatDateTimeLabel(endAt)}`;
   }
 
+  /** 종료 날짜를 생략할 수 있도록 같은 날에 끝나는지 나타냅니다. */
   const isSameDate = toDaySerial(start) === toDaySerial(end);
   return `${formatKst(startAt, "M. DD HH:mm")} - ${formatKst(endAt, isSameDate ? "HH:mm" : "M. DD HH:mm")}`;
 }

@@ -75,16 +75,19 @@ function toRecruitmentTime(value: string | null | undefined) {
 
 /**
  * 모집 일정이 유효한지 확인해 지원 가능 구간으로 변환합니다.
+ * 홈·FAQ의 모집 안내와 지원서 작성 화면이 같은 기준으로 판정하도록 함께 사용합니다.
  *
  * @param startAt 모집 시작 시각
  * @param endAt 모집 마감 시각
  * @returns 모집 기간, 일정이 없거나 형식이 잘못됐거나 시작이 마감보다 빠르지 않으면 null
  */
-function parseRecruitmentPeriod(
+export function parseRecruitmentPeriod(
   startAt: string | null | undefined,
   endAt: string | null | undefined,
 ): RecruitmentPeriod | null {
+  /** 모집 시작 시각(ms)입니다. 해석할 수 없으면 NaN이라 아래 비교가 false가 됩니다. */
   const start = toRecruitmentTime(startAt);
+  /** 모집 마감 시각(ms)입니다. 해석할 수 없으면 NaN이라 아래 비교가 false가 됩니다. */
   const end = toRecruitmentTime(endAt);
 
   return start < end ? { start, end, lastOpenAt: end - 1 } : null;

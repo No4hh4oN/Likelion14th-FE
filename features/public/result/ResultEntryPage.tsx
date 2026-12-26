@@ -7,7 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { getActiveRecruitment } from "@/features/public/home/api";
 import { buildAuthRedirectUrl, isLoginRequired } from "@/lib/authRedirect";
 import { getAccessToken } from "@/lib/axios";
-import { formatKst, getKstDateTimeParts } from "@/lib/dateTime";
+import { EMPTY_DATE_LABEL, formatKst, getKstDateTimeParts } from "@/lib/dateTime";
 import {
   getApplicationForResult,
   getDashboardForResult,
@@ -36,13 +36,13 @@ type AnnouncementMeta = {
  * KST 기준 발표 시각 문자열을 화면 문구에 맞게 포맷합니다.
  *
  * @param value 서버에서 내려준 발표 시각
- * @returns `3월 13일 10시` 형식의 문자열. 정각이 아니면 분까지 표시하고, 해석할 수 없으면 `추후 공지`
+ * @returns `3월 13일 10시` 형식의 문자열. 정각이 아니면 분까지 표시하고, 값이 없으면 `추후 공지`, 해석할 수 없으면 `-`
  */
 const formatAnnouncementAt = (value: string | null | undefined) =>
   formatKst(
     value,
     getKstDateTimeParts(value)?.minute === 0 ? "M월 D일 HH시" : "M월 D일 HH:mm",
-    "추후 공지",
+    value?.trim() ? EMPTY_DATE_LABEL : "추후 공지",
   );
 
 /**

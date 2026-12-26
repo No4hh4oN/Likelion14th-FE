@@ -66,6 +66,7 @@ function formatAssignmentDateTime(value: string) {
  * @returns 남은 일수 문구. 마감 당일이거나 지났으면 `D-Day`, 해석할 수 없으면 `-`
  */
 function formatAssignmentDday(deadlineAt: string, referenceNowAt?: string) {
+  /** 한국 달력으로 마감일까지 남은 일수입니다. */
   const dayDiff = getKstDayDiff(deadlineAt, referenceNowAt || new Date());
 
   if (dayDiff === null) {

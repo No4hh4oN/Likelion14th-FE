@@ -103,6 +103,7 @@ function getAssignmentPartLabel(partId: CommonSpacePartId) {
  * @returns 남은 일수 문구. 마감 당일은 `D-Day`, 지났으면 `종료`, 해석할 수 없으면 `-`
  */
 function formatAssignmentDday(deadlineAt: string, now: Date = new Date()) {
+  /** 한국 달력으로 마감일까지 남은 일수입니다. */
   const dayDiff = getKstDayDiff(deadlineAt, now);
 
   if (dayDiff === null) {
@@ -208,6 +209,7 @@ function toMyAssignmentsTableRow(
   now: Date = new Date(),
 ): MyAssignmentsTableRow {
   const isEnded = !isOngoingAssignment(assignment, now);
+  /** 기간 열에 표시할 D-Day 문구입니다. */
   const periodLabel = formatAssignmentDday(assignment.deadlineAt, now);
 
   if (assignment.submissionState === "unknown") {

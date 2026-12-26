@@ -61,6 +61,7 @@ function shiftToKst(date: Date): Date {
  * @returns 표시할 수 있으면 그대로, 아니면 null
  */
 function toDisplayableDate(date: Date): Date | null {
+  /** 한국 시간 기준 연도입니다. */
   const year = shiftToKst(date).getUTCFullYear();
   return year >= 1 && year <= 9999 ? date : null;
 }
@@ -76,23 +77,32 @@ export function parseKstDateTime(value: string | null | undefined): Date | null 
     return null;
   }
 
+  /** 원문에 적힌 연·월·일·시·분·초·소수 초·오프셋입니다. 형식이 다르면 null입니다. */
   const match = DATE_TIME_PATTERN.exec(value);
   if (!match) {
-    // HTTP 날짜는 되돌린 문자열이 원문과 같을 때만 받아들여, 엔진마다 다른 느슨한 해석을 막습니다.
+    /** HTTP 날짜로 해석한 시각입니다. 되돌린 문자열이 원문과 같을 때만 받아들여 느슨한 해석을 막습니다. */
     const httpDate = new Date(value);
     return !Number.isNaN(httpDate.getTime()) && httpDate.toUTCString() === value
       ? toDisplayableDate(httpDate)
       : null;
   }
 
+  /** 원문에 적힌 날짜입니다. 월은 1부터 시작합니다. */
   const [year, month, day] = match.slice(1, 4).map(Number);
+  /** 원문에 적힌 시각입니다. 생략한 부분은 0으로 봅니다. */
   const [hour, minute, second] = match.slice(4, 7).map((part) => Number(part ?? 0));
   /** 소수 초는 자릿수와 관계없이 밀리초까지만 사용합니다. */
   const millisecond = Number((match[7] ?? "").slice(0, 3).padEnd(3, "0"));
+  /** 원문에 적힌 오프셋의 시간 부분입니다. */
   const offsetHour = Number(match[10] ?? 0);
+  /** 원문에 적힌 오프셋의 분 부분입니다. */
   const offsetMinute = Number(match[11] ?? 0);
 
-  // Date.UTC는 0~99년을 1900년대로 보정하므로 연도를 그대로 해석하는 setUTCFullYear를 사용합니다.
+  /**
+   * 원문의 날짜와 시각을 시간대 변환 없이 UTC 칸에 그대로 담은 Date입니다.
+   * 없는 날짜는 보정되어 원문과 달라지므로 실제로 존재하는 날짜인지 확인하는 데 씁니다.
+   * `Date.UTC`는 0~99년을 1900년대로 바꾸므로 연도를 그대로 해석하는 `setUTCFullYear`를 사용합니다.
+   */
   const wallClock = new Date(0);
   wallClock.setUTCFullYear(year, month - 1, day);
   if (
@@ -126,6 +136,7 @@ export function parseKstDateTime(value: string | null | undefined): Date | null 
  */
 function toValidDate(value: KstDateInput): Date | null {
   if (typeof value === "number" || value instanceof Date) {
+    /** 원본을 바꾸지 않도록 복사한 시각입니다. */
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? null : toDisplayableDate(date);
   }
@@ -166,11 +177,13 @@ export function toKstTimestamp(value: KstDateInput, fallback = Number.NaN): numb
  * @returns 한국 시간 기준 값. 해석할 수 없으면 null
  */
 export function getKstDateTimeParts(value: KstDateInput): KstDateTimeParts | null {
+  /** 해석을 마친 실제 시각입니다. */
   const date = toValidDate(value);
   if (!date) {
     return null;
   }
 
+  /** 한국 시각을 `getUTC*`로 읽을 수 있게 옮긴 값입니다. */
   const kst = shiftToKst(date);
   return {
     year: kst.getUTCFullYear(),
@@ -189,6 +202,7 @@ export function getKstDateTimeParts(value: KstDateInput): KstDateTimeParts | nul
  * @returns 한국 시간 기준 연·월·일. 해석할 수 없으면 null
  */
 export function getKstDateParts(value: KstDateInput): KstDateParts | null {
+  /** 날짜만 골라낼 한국 시간 기준 값입니다. */
   const parts = getKstDateTimeParts(value);
   return parts && { year: parts.year, month: parts.month, day: parts.day };
 }
@@ -216,6 +230,7 @@ export function formatKst(
   pattern: string,
   fallback: string = EMPTY_DATE_LABEL,
 ): string {
+  /** 토큰에 채울 한국 시간 기준 값입니다. */
   const parts = getKstDateTimeParts(value);
   if (!parts) {
     return fallback;
@@ -223,6 +238,7 @@ export function formatKst(
 
   /** 두 자리로 맞춘 숫자 문구를 만듭니다. */
   const pad = (part: number) => String(part).padStart(2, "0");
+  /** 네 자리로 맞춘 연도입니다. */
   const year = String(parts.year).padStart(4, "0");
   /** 토큰별 표시 값입니다. */
   const tokens: Record<string, string> = {
@@ -248,6 +264,7 @@ export function formatKst(
  * @throws 기준 시각이 유효하지 않으면 RangeError. 잘못된 오늘 날짜로 조회하거나 저장하는 것을 막습니다.
  */
 export function getKstTodayParts(now: Date = new Date()): KstDateParts {
+  /** 기준 시각의 한국 날짜입니다. */
   const parts = getKstDateParts(now);
   if (!parts) {
     throw new RangeError("기준 시각이 유효하지 않습니다.");
@@ -263,6 +280,7 @@ export function getKstTodayParts(now: Date = new Date()): KstDateParts {
  * @returns `YYYY-MM-DD` 형식의 오늘 날짜
  */
 export function getKstTodayIsoDate(now: Date = new Date()): string {
+  /** 자릿수를 맞춰 이어 붙일 오늘 날짜입니다. */
   const { year, month, day } = getKstTodayParts(now);
   return [String(year).padStart(4, "0"), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join(
     "-",
@@ -277,7 +295,9 @@ export function getKstTodayIsoDate(now: Date = new Date()): string {
  * @returns 남은 일수. 오늘이면 0, 지났으면 음수, 둘 중 하나라도 해석할 수 없으면 null
  */
 export function getKstDayDiff(target: KstDateInput, now: KstDateInput = new Date()): number | null {
+  /** 목표 시각입니다. */
   const targetDate = toValidDate(target);
+  /** 비교할 기준 시각입니다. */
   const nowDate = toValidDate(now);
   if (!targetDate || !nowDate) {
     return null;

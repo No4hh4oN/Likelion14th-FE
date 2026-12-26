@@ -267,6 +267,7 @@ export function toCommonSpaceAssignmentListItem(
 ): CommonSpaceAssignmentListItem {
   const submission = lookup.status === "loaded" ? lookup.submission : null;
   const submissionStatus = resolveAssignmentSubmissionApiStatus(submission);
+  /** 마감이 지나 다시 제출할 수 없는지 여부다. */
   const isDeadlinePassed = isKstPast(project.deadline, now);
   const submissionState =
     lookup.status === "failed"

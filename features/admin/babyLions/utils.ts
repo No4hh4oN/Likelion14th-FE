@@ -1,5 +1,6 @@
 ﻿import { formatKst } from "@/lib/dateTime";
 
+/** 아기사자 관리 화면에서 선택할 수 있는 API 트랙입니다. 배열 순서가 선택지 순서입니다. */
 export const TRACK_OPTIONS = ["FRONTEND", "BACKEND", "AI_ML", "PM_DESIGN"] as const;
 
 /**
