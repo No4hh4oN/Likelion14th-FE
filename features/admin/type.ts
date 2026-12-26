@@ -450,7 +450,7 @@ export type AdminCalendarEventDetailResponse = {
   id: number;
   title: string;
   content: string;
-  track: AdminCalendarTrack | string;
+  track: AdminCalendarTrack;
   status: string;
   startAt: string;
   endAt: string;

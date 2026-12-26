@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { canAccessAdmin } from "@/features/admin/permissions";
 import { getMyInfo } from "@/features/public/api";
+import { getSessionKey, subscribeAuthChange } from "@/lib/axios";
 import { getCalendarEvents, getProjectList } from "../api";
 import {
   buildCalendarCells,
@@ -227,8 +228,17 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   const [scheduleErrorMessage, setScheduleErrorMessage] = useState("");
   const [isHomeworkLoading, setIsHomeworkLoading] = useState(true);
   const [homeworkErrorMessage, setHomeworkErrorMessage] = useState("");
-  /** 관리자 일정 화면 이동 링크를 표시할지 여부입니다. 권한을 확인하기 전이나 확인하지 못했으면 false입니다. */
-  const [canManageCalendar, setCanManageCalendar] = useState(false);
+  /** 현재 세션 키입니다. 로그아웃 상태이거나 저장소를 읽을 수 없는 서버 렌더링 중에는 null입니다. */
+  const sessionKey = useSyncExternalStore(
+    subscribeAuthChange,
+    getSessionKey,
+    () => null,
+  );
+  /** 관리자 화면 접근 권한을 확인한 세션의 키입니다. 확인하지 못했거나 권한이 없으면 null입니다. */
+  const [adminSessionKey, setAdminSessionKey] = useState<string | null>(null);
+  /** 관리자 일정 화면 이동 링크를 표시할지 여부입니다. 계정이 바뀌거나 로그아웃하면 즉시 false가 됩니다. */
+  const canManageCalendar =
+    sessionKey !== null && adminSessionKey === sessionKey;
 
   const resolvedDefaultCalendarFilter = useMemo(
     () => resolveDefaultCalendarFilter(user),
@@ -252,23 +262,31 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
   }, [resolvedDefaultCalendarFilter]);
 
   useEffect(() => {
-    let isMounted = true;
+    if (sessionKey === null) {
+      return;
+    }
+
+    /** 확인 중 세션이 바뀌거나 화면을 떠나면 false가 되어 이전 세션의 늦은 응답을 무시합니다. */
+    let isCurrent = true;
 
     // 화면용 역할(user.role)은 활동 중인 역할 하나만 담으므로, 관리자 화면과 같은 기준으로 권한을 확인합니다.
     getMyInfo()
       .then((profile) => {
-        if (isMounted) {
-          setCanManageCalendar(canAccessAdmin(profile));
+        if (isCurrent) {
+          setAdminSessionKey(canAccessAdmin(profile) ? sessionKey : null);
         }
       })
       .catch(() => {
-        // 권한을 확인하지 못하면 링크를 숨긴 채로 둡니다. 달력 조회에는 영향을 주지 않습니다.
+        // 권한을 확인하지 못하면 링크를 숨깁니다. 달력 조회에는 영향을 주지 않습니다.
+        if (isCurrent) {
+          setAdminSessionKey(null);
+        }
       });
 
     return () => {
-      isMounted = false;
+      isCurrent = false;
     };
-  }, []);
+  }, [sessionKey]);
 
   useEffect(() => {
     let isMounted = true;

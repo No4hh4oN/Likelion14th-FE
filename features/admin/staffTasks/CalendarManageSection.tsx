@@ -26,6 +26,7 @@ import {
   toKstDateParts,
   type DisplayMonth,
 } from "@/features/public/mypage/calendarUtils";
+import { isValidKstDateTime } from "@/features/public/result/dateTime";
 
 /** 트랙 필터 드롭다운에 표시할 선택지입니다. */
 const TRACK_FILTER_OPTIONS: {
@@ -157,7 +158,7 @@ function buildDefaultFormState(
  *
  * @param detail 상세 조회 응답
  * @returns 수정 폼 입력값
- * @throws 트랙이 폼의 선택지에 없는 경우. 다른 트랙으로 바뀐 채 저장되는 것을 막습니다.
+ * @throws 트랙이 폼의 선택지에 없거나 시각이 실제로 존재하지 않는 경우. 서버의 값과 다른 내용이 저장되는 것을 막습니다.
  */
 function toEditFormState(
   detail: AdminCalendarEventDetailResponse,
@@ -166,7 +167,11 @@ function toEditFormState(
     (option) => option.value === detail.track,
   );
 
-  if (!trackOption) {
+  if (
+    !trackOption ||
+    !isValidKstDateTime(detail.startAt) ||
+    !isValidKstDateTime(detail.endAt)
+  ) {
     throw new Error("INVALID_CALENDAR_EVENT_DETAIL");
   }
 
@@ -180,16 +185,34 @@ function toEditFormState(
 }
 
 /**
+ * 저장할 수 있는 일정 기간인지 확인합니다.
+ * 두 시각이 모두 4자리 연도의 실제 일시일 때만 자릿수가 같아 문자열로 앞뒤를 비교할 수 있습니다.
+ *
+ * @param startAt API 형식(`YYYY-MM-DDTHH:mm:ss`)의 시작 시각
+ * @param endAt API 형식의 종료 시각
+ * @returns 두 시각이 달력에 존재하고 종료가 시작보다 빠르지 않으면 true
+ */
+function isValidEventPeriod(startAt: string, endAt: string): boolean {
+  return (
+    isValidKstDateTime(startAt) &&
+    isValidKstDateTime(endAt) &&
+    startAt <= endAt
+  );
+}
+
+/**
  * 운영진이 캘린더 일정을 조회·생성·수정·삭제하는 영역입니다.
  */
 export default function CalendarManageSection() {
   const todayParts = useMemo(() => toKstDateParts(new Date()), []);
   const todayDateKey = useMemo(() => toDateKey(todayParts), [todayParts]);
 
+  /** 현재 선택한 월·트랙 조회 조건입니다. 바뀔 때마다 이전 조회를 취소하고 목록을 다시 조회합니다. */
   const [condition, setCondition] = useState<CalendarListCondition>({
     displayMonth: { year: todayParts.year, month: todayParts.month },
     trackFilter: "ALL",
   });
+  /** 마지막으로 끝난 목록 조회의 결과입니다. 아직 끝난 조회가 없으면 null입니다. */
   const [listResult, setListResult] = useState<CalendarListResult | null>(null);
   /** 새 일정 입력값입니다. 수정 중에도 유지되어 수정을 마치거나 취소하면 다시 표시됩니다. */
   const [createForm, setCreateForm] = useState<CalendarFormState>(() =>
@@ -197,15 +220,19 @@ export default function CalendarManageSection() {
   );
   /** 수정 중인 일정입니다. null이면 생성 모드입니다. */
   const [editing, setEditing] = useState<CalendarEditState | null>(null);
+  /** 수정할 일정의 상세를 불러오는 중인지 나타냅니다. */
   const [isDetailLoading, setIsDetailLoading] = useState(false);
+  /** 생성·수정·삭제 요청을 처리하는 중인지 나타냅니다. */
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   /** 마지막으로 시작한 상세 조회입니다. 취소된 조회의 결과는 폼에 반영하지 않습니다. */
   const detailControllerRef = useRef<AbortController | null>(null);
+  /** 수정 모드로 바뀔 때 초점을 옮길 제목 입력란입니다. */
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   const { displayMonth, trackFilter } = condition;
+  /** 현재 조건의 조회가 아직 끝나지 않았는지 나타냅니다. 같은 월·트랙을 새로고침하는 동안에도 true입니다. */
   const isLoading = listResult?.condition !== condition;
   /** 현재 월·트랙의 조회 결과입니다. 같은 조건을 새로고침하는 동안에는 이전 목록을 유지합니다. */
   const visibleResult =
@@ -213,10 +240,12 @@ export default function CalendarManageSection() {
     listResult.condition.trackFilter === trackFilter
       ? listResult
       : null;
+  /** 화면에 표시할 일정 목록입니다. 조회 전이거나 실패했으면 빈 목록입니다. */
   const rows = visibleResult?.rows ?? [];
   /** 이미 삭제되거나 바뀐 일정을 다시 처리하지 않도록, 저장 중이거나 목록을 새로고침하는 동안 행 버튼을 막습니다. */
   const isRowActionDisabled = isSubmitting || isLoading;
 
+  /** 수정 중인 일정 Id입니다. 생성 모드면 null입니다. */
   const editingEventId = editing?.eventId ?? null;
   /** 화면에 표시하고 제출할 입력값입니다. */
   const formState = editing?.form ?? createForm;
@@ -374,7 +403,7 @@ export default function CalendarManageSection() {
 
     setSuccessMessage("");
 
-    if (normalizedStartAt > normalizedEndAt) {
+    if (!isValidEventPeriod(normalizedStartAt, normalizedEndAt)) {
       setErrorMessage("종료 시각은 시작 시각 이후로 설정해 주세요.");
       return;
     }
@@ -392,11 +421,8 @@ export default function CalendarManageSection() {
 
     try {
       if (editing) {
-        const response = await updateAdminCalendarEvent(
-          editing.eventId,
-          payload,
-        );
-        setSuccessMessage(response.result || "일정을 수정했습니다.");
+        await updateAdminCalendarEvent(editing.eventId, payload);
+        setSuccessMessage("일정을 수정했습니다.");
         setEditing(null);
       } else {
         const response = await createAdminCalendarEvent(payload);
