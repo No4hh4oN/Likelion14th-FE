@@ -467,7 +467,9 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
     [displayMonth, homeworkDateKeys, scheduleDateKeys, todayDateKey],
   );
 
+  /** 오늘 진행 중인 일정과 오늘 마감인 과제를 시각순으로 합친 목록입니다. */
   const todayEvents = useMemo<TodayEventItem[]>(() => {
+    /** 시작일과 종료일 사이에 오늘이 포함된 일정이며, 부제에 트랙 문구와 기간을 표시합니다. */
     const todayScheduleItems = scheduleItems
       .filter(
         (item) =>

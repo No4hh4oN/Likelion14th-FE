@@ -385,6 +385,7 @@ function ApplicationDetailContent({
     }
   };
 
+  /** 단독 페이지와 목록 옆 상세 패널이 함께 쓰는 지원서 본문입니다. */
   const detailBody = (
     <div
       className={`${embedded ? "" : "mt-6"} rounded-2xl bg-[#323640] p-6 lg:p-8 print:rounded-none print:bg-transparent print:p-0 print:text-black`}

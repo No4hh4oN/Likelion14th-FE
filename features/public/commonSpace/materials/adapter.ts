@@ -100,6 +100,7 @@ export function buildCommonSpaceMaterialListParams(
 export function toCommonSpaceMaterialListItem(
   item: CommonSpaceMaterialSummaryApiItem,
 ): CommonSpaceMaterialListItem {
+  /** 정리한 썸네일 주소다. 썸네일이 없으면 undefined이며 대체 텍스트도 만들지 않는다. */
   const normalizedThumbnailSrc = normalizeAssetUrl(
     item.thumbnailImageUrl,
   );

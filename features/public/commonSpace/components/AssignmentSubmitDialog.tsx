@@ -82,6 +82,7 @@ async function resolveAssignmentSubmittedFileAsUploadFile(
     throw new Error("기존 첨부파일 URL이 없습니다.");
   }
 
+  /** 기존 첨부파일을 내려받을 주소다. 중첩된 URL은 안쪽 절대 주소로 정리한다. */
   const resolvedFileUrl = normalizeAssetUrl(file.url) ?? file.url;
   const response = await fetch(resolvedFileUrl);
 

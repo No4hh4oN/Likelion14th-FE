@@ -201,6 +201,7 @@ export default function InterviewCandidateTable({
     [result.items, result.page.page, result.page.size],
   );
 
+  /** 현재 페이지의 면접 대상자를 선택한 열과 방향으로 정렬한 목록입니다. 파트와 재적 상태는 화면 문구로 비교합니다. */
   const sortedItems = useMemo(() => {
     const nextItems = [...sortableItems];
 
