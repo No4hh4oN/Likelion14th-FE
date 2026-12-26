@@ -15,6 +15,7 @@ import {
   uploadAdminNoticeFiles,
 } from "../api";
 import type { AdminNoticeListItem } from "../type";
+import { useKeyedState } from "../listState/useKeyedState";
 import StaffTasksShell from "./StaffTasksShell";
 
 const PAGE_SIZE = 10;
@@ -49,8 +50,12 @@ export default function NoticeManagePage() {
   const [rows, setRows] = useState<AdminNoticeListItem[]>([]);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  /** 목록 조회 조건을 식별하는 값입니다. 바뀌면 조회 중 표시와 오류를 초기화합니다. */
+  const listKey = `${page}/${category}/${part}`;
+  /** 공지 목록을 조회하는 중인지 여부입니다. 진입하거나 조건을 바꾸면 바로 조회하므로 조회 중으로 시작합니다. */
+  const [isLoading, setIsLoading] = useKeyedState(listKey, () => true);
+  /** 목록 조회나 공지 작성에 실패했을 때의 안내입니다. 조회 조건을 바꾸면 지웁니다. */
+  const [error, setError] = useKeyedState(listKey, () => "");
   const [message, setMessage] = useState("");
 
   const [title, setTitle] = useState("");
@@ -67,33 +72,60 @@ export default function NoticeManagePage() {
   const [createFileError, setCreateFileError] = useState("");
   const [createPinned, setCreatePinned] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  /** 마지막 조회의 순번입니다. 조건이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다. */
+  const requestSequenceRef = useRef(0);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
-    try {
-      const response = await getAdminNotices({
-        page,
-        size: PAGE_SIZE,
-        category: category === "ALL" ? undefined : category,
-        part: part === "ALL" ? undefined : part,
+  /** 현재 조건으로 공지 목록을 조회해 화면에 반영합니다. 조회 중 표시는 호출자가 먼저 켜야 합니다. */
+  const fetchNotices = useCallback(() => {
+    /** 이번 조회의 순번입니다. */
+    const requestSequence = ++requestSequenceRef.current;
+    /** 더 새로운 조회가 없고 화면이 유지되어 이 응답을 반영해도 되는지 확인합니다. */
+    const isLatest = () => requestSequence === requestSequenceRef.current;
+
+    return getAdminNotices({
+      page,
+      size: PAGE_SIZE,
+      category: category === "ALL" ? undefined : category,
+      part: part === "ALL" ? undefined : part,
+    })
+      .then((response) => {
+        if (!isLatest()) return;
+        setRows(response.noticeList);
+        setTotalPages(response.totalPages);
+        setTotalElements(response.totalElements);
+      })
+      .catch(() => {
+        if (!isLatest()) return;
+        setRows([]);
+        setTotalPages(0);
+        setTotalElements(0);
+        setError("공지사항 목록을 불러오지 못했습니다.");
+      })
+      .finally(() => {
+        if (isLatest()) setIsLoading(false);
       });
-      setRows(response.noticeList);
-      setTotalPages(response.totalPages);
-      setTotalElements(response.totalElements);
-    } catch {
-      setRows([]);
-      setTotalPages(0);
-      setTotalElements(0);
-      setError("공지사항 목록을 불러오지 못했습니다.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [category, page, part]);
+  }, [category, page, part, setError, setIsLoading]);
+
+  /**
+   * 현재 페이지와 필터로 조회하는 함수입니다.
+   * 생성 요청을 기다리는 동안 페이지와 필터가 바뀌어도, 재조회가 요청 당시의 페이지와 필터로 되돌아가지 않게 합니다.
+   */
+  const latestFetchRef = useRef(fetchNotices);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    latestFetchRef.current = fetchNotices;
+    void fetchNotices();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [fetchNotices]);
+
+  /** 이전 오류를 지우고, 호출 시점의 페이지와 필터로 공지 목록을 다시 조회합니다. */
+  const load = async () => {
+    setIsLoading(true);
+    setError("");
+    await latestFetchRef.current();
+  };
 
   const canCreate = useMemo(
     () => title.trim().length > 0 && content.trim().length > 0,

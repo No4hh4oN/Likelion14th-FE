@@ -111,11 +111,15 @@ function buildPostPageTokens(
   return tokens;
 }
 
+/**
+ * 마이페이지 활동 탭입니다. 내가 쓴 글을 최신순으로 나누어 보여 주고 아래에 달력을 표시합니다.
+ */
 export default function MyActivityTab({ user }: MyActivityTabProps) {
   const router = useRouter();
   const [postItems, setPostItems] = useState<ActivityPostItem[]>([]);
   const [isPostsLoading, setIsPostsLoading] = useState(true);
   const [postsErrorMessage, setPostsErrorMessage] = useState("");
+  /** 사용자가 마지막으로 선택한 페이지입니다. 글이 줄면 마지막 페이지를 넘을 수 있어 화면에는 currentPostPage를 씁니다. */
   const [postPage, setPostPage] = useState(1);
 
   useEffect(() => {
@@ -270,6 +274,7 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
         }
 
         setPostItems([]);
+        setPostPage(1);
         setPostsErrorMessage(
           "게시글을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.",
         );
@@ -287,25 +292,25 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
     };
   }, [user.name]);
 
+  /** 내가 쓴 글의 전체 페이지 수입니다. 글이 없어도 1입니다. */
   const totalPostPages = useMemo(
     () => Math.max(1, Math.ceil(postItems.length / POSTS_PAGE_SIZE)),
     [postItems.length],
   );
 
-  useEffect(() => {
-    if (postPage > totalPostPages) {
-      setPostPage(totalPostPages);
-    }
-  }, [postPage, totalPostPages]);
+  /** 실제로 존재하는 페이지 안으로 맞춘 현재 페이지입니다. */
+  const currentPostPage = Math.min(postPage, totalPostPages);
 
+  /** 현재 페이지에 표시할 글 목록입니다. */
   const pagedPostItems = useMemo(() => {
-    const startIndex = (postPage - 1) * POSTS_PAGE_SIZE;
+    const startIndex = (currentPostPage - 1) * POSTS_PAGE_SIZE;
     return postItems.slice(startIndex, startIndex + POSTS_PAGE_SIZE);
-  }, [postItems, postPage]);
+  }, [currentPostPage, postItems]);
 
+  /** 페이지 이동 버튼에 표시할 번호와 생략 표시입니다. */
   const postPageTokens = useMemo(
-    () => buildPostPageTokens(postPage, totalPostPages),
-    [postPage, totalPostPages],
+    () => buildPostPageTokens(currentPostPage, totalPostPages),
+    [currentPostPage, totalPostPages],
   );
 
   /**
@@ -373,8 +378,8 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
           <div className="mt-4 flex items-center justify-center gap-2 text-[12px] text-white/65">
             <button
               type="button"
-              onClick={() => setPostPage((prev) => Math.max(prev - 1, 1))}
-              disabled={postPage === 1}
+              onClick={() => setPostPage(Math.max(currentPostPage - 1, 1))}
+              disabled={currentPostPage === 1}
               className="rounded px-2 py-1 disabled:opacity-35"
             >
               이전
@@ -390,7 +395,7 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
               }
 
               const pageNumber = Number(token);
-              const isActivePage = pageNumber === postPage;
+              const isActivePage = pageNumber === currentPostPage;
 
               return (
                 <button
@@ -411,9 +416,9 @@ export default function MyActivityTab({ user }: MyActivityTabProps) {
             <button
               type="button"
               onClick={() =>
-                setPostPage((prev) => Math.min(prev + 1, totalPostPages))
+                setPostPage(Math.min(currentPostPage + 1, totalPostPages))
               }
-              disabled={postPage >= totalPostPages}
+              disabled={currentPostPage >= totalPostPages}
               className="rounded px-2 py-1 disabled:opacity-35"
             >
               다음

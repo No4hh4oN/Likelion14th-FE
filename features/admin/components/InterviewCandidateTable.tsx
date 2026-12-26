@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { formatKst } from "@/lib/dateTime";
+import { formatKst, toKstTimestamp } from "@/lib/dateTime";
 import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import type {
   AdminInterviewCandidateListItem,
@@ -52,6 +52,20 @@ function getEnrollmentSortValue(item: AdminInterviewCandidateListItem) {
   return `${String(item.grade).padStart(2, "0")}-${formatEnrollmentLabel(item.enrollment)}`;
 }
 
+/**
+ * 면접 시작 일시를 한국 시간 기준 정렬 값으로 바꿉니다.
+ *
+ * @param startAt 서버에서 받은 면접 시작 일시
+ * @returns 타임스탬프(ms). 화면에 `-`로 표시되는 값은 정렬 방향과 관계없이 마지막에 오도록 null
+ */
+function getInterviewSlotSortValue(startAt?: string | null) {
+  const timestamp = toKstTimestamp(startAt);
+  return Number.isNaN(timestamp) ? null : timestamp;
+}
+
+/**
+ * 두 값을 정렬 방향에 맞게 비교합니다. 비어 있는 값은 방향과 관계없이 마지막에 둡니다.
+ */
 function compareNullable(
   left: string | number | null | undefined,
   right: string | number | null | undefined,
@@ -232,13 +246,11 @@ export default function InterviewCandidateTable({
       }
 
       if (sortKey === "slotStartAt") {
-        const leftTimestamp = left.slotStartAt
-          ? Date.parse(left.slotStartAt)
-          : null;
-        const rightTimestamp = right.slotStartAt
-          ? Date.parse(right.slotStartAt)
-          : null;
-        return compareNullable(leftTimestamp, rightTimestamp, sortDirection);
+        return compareNullable(
+          getInterviewSlotSortValue(left.slotStartAt),
+          getInterviewSlotSortValue(right.slotStartAt),
+          sortDirection,
+        );
       }
 
       return compareNullable(
