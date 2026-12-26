@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { logout } from "@/features/public/api";
+import { isCommonSpaceAllowed } from "@/features/public/commonSpace/CommonSpaceAccessGuard";
+import { endSession } from "@/lib/axios";
 
 /**
  * 헤더/사이드바 사용자 정보 영역에 표시할 사용자 프로필과 이동 권한 정보입니다.
@@ -35,6 +35,10 @@ function getRoleLabel(role?: string): string {
   }
 }
 
+/**
+ * 로그인한 사용자의 프로필과 권한별 이동 메뉴, 로그아웃 버튼을 표시합니다.
+ * 관리자와 공통공간 접근 권한이 모두 없으면 마이페이지 메뉴만 노출합니다.
+ */
 export default function UserInfo({
   name,
   profileImageUrl,
@@ -44,8 +48,6 @@ export default function UserInfo({
   canAccessAdmin,
   onLoggedOut,
 }: UserInfoProps) {
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-
   const roleLabel = getRoleLabel(role);
   const hasGeneration =
     typeof generation === "number" && Number.isFinite(generation);
@@ -55,25 +57,17 @@ export default function UserInfo({
   const trackText = track ?? "";
   const canUseAdminPage = canAccessAdmin ?? role === "STAFF";
   const myPageHref = "/14/mypage";
-  const rolePageLabel = canUseAdminPage ? "운영진 페이지" : "아기사자 페이지";
-  const rolePageHref = canUseAdminPage ? "/admin" : "/14/commonSpace";
+  /** 권한에 맞는 전용 페이지 메뉴입니다. 이동할 수 있는 페이지가 없으면 null입니다. */
+  const rolePage = canUseAdminPage
+    ? { label: "운영진 페이지", href: "/admin" }
+    : isCommonSpaceAllowed(role)
+      ? { label: "아기사자 페이지", href: "/14/commonSpace" }
+      : null;
 
-  /** 서버 응답과 관계없이 로컬 로그아웃을 헤더에 반영하고 버튼 상태를 복구합니다. */
-  const handleLogout = async () => {
-    if (isLoggingOut) {
-      return;
-    }
-
-    setIsLoggingOut(true);
-
-    try {
-      await logout();
-    } catch {
-      // 서버 요청이 실패해도 logout에서 로컬 토큰을 삭제합니다.
-    } finally {
-      onLoggedOut?.();
-      setIsLoggingOut(false);
-    }
+  /** 서버 응답을 기다리지 않고 세션을 끝내 보호 화면과 헤더에서 회원 정보를 즉시 제거합니다. */
+  const handleLogout = () => {
+    void endSession();
+    onLoggedOut?.();
   };
 
   return (
@@ -82,10 +76,9 @@ export default function UserInfo({
         <button
           type="button"
           onClick={handleLogout}
-          disabled={isLoggingOut}
-          className="mb-2 text-xs text-gray-4 disabled:opacity-60"
+          className="mb-2 text-xs text-gray-4"
         >
-          {isLoggingOut ? "로그아웃 중..." : "로그아웃"}
+          로그아웃
         </button>
 
         <div className="rounded-xl bg-[#4b5162] p-3">
@@ -120,12 +113,14 @@ export default function UserInfo({
             >
               마이 페이지
             </Link>
-            <Link
-              href={rolePageHref}
-              className="inline-flex h-10 w-full items-center justify-center rounded-md bg-[#959aaa] text-sm text-white"
-            >
-              {rolePageLabel}
-            </Link>
+            {rolePage ? (
+              <Link
+                href={rolePage.href}
+                className="inline-flex h-10 w-full items-center justify-center rounded-md bg-[#959aaa] text-sm text-white"
+              >
+                {rolePage.label}
+              </Link>
+            ) : null}
           </div>
         </div>
       </div>
@@ -163,21 +158,22 @@ export default function UserInfo({
             >
               마이페이지
             </Link>
-            <Link
-              href={rolePageHref}
-              className="inline-flex h-12 w-full items-center justify-center rounded-md bg-gray-5"
-            >
-              {rolePageLabel}
-            </Link>
+            {rolePage ? (
+              <Link
+                href={rolePage.href}
+                className="inline-flex h-12 w-full items-center justify-center rounded-md bg-gray-5"
+              >
+                {rolePage.label}
+              </Link>
+            ) : null}
           </div>
         </div>
         <button
           type="button"
           onClick={handleLogout}
-          disabled={isLoggingOut}
-          className="mt-2 flex w-full justify-end text-sm text-gray-3 disabled:opacity-60"
+          className="mt-2 flex w-full justify-end text-sm text-gray-3"
         >
-          {isLoggingOut ? "로그아웃 중..." : "로그아웃"}
+          로그아웃
         </button>
       </div>
     </>
