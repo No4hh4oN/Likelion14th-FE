@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { isAxiosError } from "axios";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,7 +14,9 @@ import {
   uploadProfileImage,
   verifyEmailCode,
 } from "@/features/public/api";
+import type { RegisterEnrollment } from "@/features/public/type";
 
+/** 회원가입 화면의 입력값입니다. 재적 상태는 API 허용값만 보관합니다. */
 type FormState = {
   loginId: string;
   email: string;
@@ -23,7 +26,7 @@ type FormState = {
   department: string;
   studentNo: string;
   grade: string;
-  enrollment: string;
+  enrollment: RegisterEnrollment;
   birthYear: string;
   birthMonth: string;
   birthDay: string;
@@ -87,6 +90,27 @@ function makeBirthDate(year: string, month: string, day: string): string {
   return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
 }
 
+/** 가입 실패 응답에 서버 메시지가 없을 때 표시하는 기본 안내입니다. */
+const SIGNUP_FAILURE_MESSAGE =
+  "회원가입에 실패했습니다. 입력 내용을 확인한 뒤 다시 시도해 주세요.";
+
+/**
+ * 가입 실패 시 표시할 문구를 서버 메시지 우선으로 결정합니다.
+ *
+ * @param error 가입 요청 중 발생한 예외
+ * @returns 서버가 보낸 메시지, 없으면 기본 안내
+ */
+function getSignupErrorMessage(error: unknown): string {
+  if (isAxiosError<{ message?: unknown } | null>(error)) {
+    const message = error.response?.data?.message;
+    if (typeof message === "string" && message.trim().length > 0) {
+      return message.trim();
+    }
+  }
+
+  return SIGNUP_FAILURE_MESSAGE;
+}
+
 export default function SignupPageFeature() {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
@@ -138,7 +162,16 @@ export default function SignupPageFeature() {
     ],
   );
 
-  const updateField = (key: keyof FormState, value: string) => {
+  /**
+   * 입력값을 갱신하고, 값이 바뀐 항목의 중복 확인·인증 결과를 초기화합니다.
+   *
+   * @param key 변경할 입력 항목
+   * @param value 해당 항목이 허용하는 새 값
+   */
+  const updateField = <K extends keyof FormState>(
+    key: K,
+    value: FormState[K],
+  ) => {
     setForm((prev) => ({ ...prev, [key]: value }));
 
     if (key === "loginId") {
@@ -265,6 +298,11 @@ export default function SignupPageFeature() {
     }
   };
 
+  /**
+   * 필수 확인을 마친 가입 정보를 제출합니다. 실패하면 입력값을 유지한 채 안내를 표시합니다.
+   *
+   * @param event 가입 양식 제출 이벤트
+   */
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage("");
@@ -307,8 +345,8 @@ export default function SignupPageFeature() {
       });
       setMessage("");
       setShowSignupSuccessModal(true);
-    } catch {
-      setErrorMessage("회원가입에 실패했습니다.");
+    } catch (error) {
+      setErrorMessage(getSignupErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -488,10 +526,8 @@ export default function SignupPageFeature() {
                     <input
                       type="radio"
                       name="enrollment"
-                      checked={form.enrollment !== "ENROLLED"}
-                      onChange={() =>
-                        updateField("enrollment", "LEAVE_OF_ABSENCE")
-                      }
+                      checked={form.enrollment === "LEAVE"}
+                      onChange={() => updateField("enrollment", "LEAVE")}
                     />
                     휴학
                   </label>
