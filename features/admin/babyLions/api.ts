@@ -110,12 +110,20 @@ export async function getSubmissionDetail(
   return response.data;
 }
 
-export async function getAttendance(params: {
-  date: string;
-  track: Track;
-}): Promise<AttendanceItem[]> {
+/**
+ * 선택한 날짜와 트랙의 출석 명단을 조회합니다.
+ *
+ * @param params 조회할 출석 날짜(YYYY-MM-DD)와 트랙
+ * @param signal 날짜·트랙 전환으로 필요 없어진 요청을 취소할 신호
+ * @returns 아기사자별 출석 상태. 아직 기록하지 않은 상태는 null
+ */
+export async function getAttendance(
+  params: { date: string; track: Track },
+  signal?: AbortSignal,
+): Promise<AttendanceItem[]> {
   const response = await apiClient.get<AttendanceItem[]>("/attendance", {
     params,
+    signal,
   });
   return response.data;
 }
