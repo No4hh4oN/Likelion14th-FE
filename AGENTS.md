@@ -47,6 +47,6 @@ function parsePartParam(value: string | null) {
 
 ## 검증
 
-- 코드 변경 후 가능한 경우 `npm run lint`를 실행합니다.
+- 코드 변경 후 가능한 경우 `npm run lint`, `npm run typecheck`, `npm test`를 실행합니다. `dev` 대상 PR에서는 CI가 프로덕션 빌드까지 함께 검사합니다.
 - 배포 관련 변경을 건드렸다면 `npm.cmd run build`와 `npm run package:standalone`을 확인합니다.
 - admin 화면 변경은 최소한 목록, 상세, 필터, 페이지네이션, 권한 없는 상태, API 실패 상태를 함께 점검합니다.
