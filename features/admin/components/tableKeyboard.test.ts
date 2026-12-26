@@ -18,13 +18,13 @@ type TableProps = {
   onSelectApplication: (applicationId: number) => void;
 };
 
-/** 표마다 다른 상세 버튼의 이름과, 이름만으로 구분되지 않을 때 함께 읽을 설명입니다. */
+/** 표마다 다른 상세 버튼의 이름과, 이름이 같은 행을 구분하도록 함께 읽을 설명입니다. */
 const TABLES = [
-  ["서류 지원자", ApplicantTable, "지원자 상세 보기", "22 백엔드"],
+  ["서류 지원자", ApplicantTable, "지원자 상세 보기", "22 백엔드 지원서 ID 102"],
   ["서류 예비 합격자", ApplicantPendingPassTable, "지원자 상세 보기", "102 BACKEND"],
   ["최종 예비 합격자", FinalPendingPassTable, "지원자 상세 보기", "102 BACKEND"],
-  ["면접 대상자", InterviewCandidateTable, "이름102 상세 보기", null],
-] as unknown as [string, ComponentType<TableProps>, string, string | null][];
+  ["면접 대상자", InterviewCandidateTable, "이름102 상세 보기", "지원서 ID 102"],
+] as unknown as [string, ComponentType<TableProps>, string, string][];
 
 /** 화면을 렌더링하는 문서 안의 요소입니다. */
 let container: HTMLDivElement;
@@ -70,6 +70,18 @@ async function render(Table: ComponentType<TableProps>, compact = false, overrid
   );
 }
 
+/**
+ * 스크린리더가 상세 버튼의 이름에 이어 읽는 설명입니다.
+ *
+ * @param button 상세 버튼
+ */
+const readDescription = (button: HTMLButtonElement) =>
+  button
+    .getAttribute("aria-describedby")
+    ?.split(" ")
+    .map((id) => document.getElementById(id)?.textContent)
+    .join(" ");
+
 /** 표 본문의 상세 버튼들입니다. */
 const detailButtons = () => [...container.querySelectorAll<HTMLButtonElement>("tbody button")];
 
@@ -98,14 +110,14 @@ describe.each(TABLES)("%s 표", (_, Table, label, description) => {
     expect(onSelect.mock.calls).toEqual([[102], [102]]);
   });
 
-  it("이름이 같은 버튼은 행의 값으로 구분해 읽는다", async () => {
-    await render(Table);
-    const text = detailButtons()[1]
-      .getAttribute("aria-describedby")
-      ?.split(" ")
-      .map((id) => document.getElementById(id)?.textContent)
-      .join(" ");
-    expect(text ?? null).toBe(description);
+  it.each([false, true])("compact=%s: 이름·학번·파트가 모두 같은 두 행도 설명으로 구분해 읽는다", async (compact) => {
+    await render(Table, compact);
+    expect(readDescription(detailButtons()[1])).toBe(description);
+
+    await render(Table, compact, { name: "동명이인", studentNoPrefix: "22" });
+    const [first, second] = detailButtons();
+    expect(first.getAttribute("aria-label")).toBe(second.getAttribute("aria-label"));
+    expect(readDescription(first)).not.toBe(readDescription(second));
   });
 
   it("마우스로 행이나 버튼을 눌러도 상세를 한 번만 연다", async () => {

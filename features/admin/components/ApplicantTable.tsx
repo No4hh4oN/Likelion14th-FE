@@ -96,7 +96,7 @@ export default function ApplicantTable({
                   <button
                     type="button"
                     aria-label="지원자 상세 보기"
-                    aria-describedby={`applicant-${item.applicationId}-student-no applicant-${item.applicationId}-part`}
+                    aria-describedby={`applicant-${item.applicationId}-student-no applicant-${item.applicationId}-part applicant-${item.applicationId}-id`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onSelectApplication?.(item.applicationId);
@@ -108,8 +108,14 @@ export default function ApplicantTable({
                     </span>
                   </button>
                 </td>
-                <td id={`applicant-${item.applicationId}-part`}>
-                  {formatPartLabel(item.applyPart, "korean")}
+                <td>
+                  <span id={`applicant-${item.applicationId}-part`}>
+                    {formatPartLabel(item.applyPart, "korean")}
+                  </span>
+                  {/* 학번과 파트가 같은 지원자도 구분되도록 상세 버튼의 설명으로만 읽습니다. */}
+                  <span id={`applicant-${item.applicationId}-id`} hidden>
+                    지원서 ID {item.applicationId}
+                  </span>
                 </td>
                 {!compact && (
                   <td>

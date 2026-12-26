@@ -194,7 +194,8 @@ export default function AssignmentSubmitDialog({
     };
   }, [isOpen]);
 
-  // 제출 중에는 버튼이 비활성화되어 초점을 잃으므로 팝업 자체로 옮겼다가, 실패하면 제출 버튼으로 되돌린다.
+  // 제출 중에는 버튼이 비활성화되어 초점을 잃으므로 팝업 자체로 옮긴다.
+  // 실패했을 때 초점이 팝업에 그대로 있거나 배경 클릭으로 팝업 밖에 빠져 있으면 제출 버튼으로 되돌린다.
   useEffect(() => {
     if (!isSubmitting) {
       return;
@@ -205,7 +206,9 @@ export default function AssignmentSubmitDialog({
     dialog?.focus({ preventScroll: true });
 
     return () => {
-      if (dialog && document.activeElement === dialog) {
+      const active = document.activeElement;
+
+      if (active === dialog || !dialog?.contains(active)) {
         submitButton?.focus({ preventScroll: true });
       }
     };

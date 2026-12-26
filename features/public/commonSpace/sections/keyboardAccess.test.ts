@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, useRef, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { focused, getTabbableElements, press, tabTo } from "@/components/common/keyboardTestUtils";
+import { useDialogFocus } from "@/components/common/useDialogFocus";
 import AssignmentDetailSection from "./AssignmentDetailSection";
 import AssignmentSection from "./AssignmentSection";
 import QnaWriteSection from "./QnaWriteSection";
@@ -217,13 +218,20 @@ describe("과제 제출 팝업", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("제출 중에 초점을 옮기지 않았으면 실패한 뒤 제출 버튼으로 돌아온다", async () => {
-    handlers["POST /projects/7/submit"] = () => Promise.reject(new Error("서버 오류"));
+  it.each([
+    ["초점을 옮기지 않으면 제출 버튼으로 돌아온다", () => {}, "제출"],
+    ["초점이 문서로 빠지면 제출 버튼으로 돌아온다", () => focused().blur(), "제출"],
+    ["본문으로 옮긴 초점은 그대로 둔다", () => textarea().focus(), "제출 본문"],
+  ])("제출에 실패했을 때 %s", async (_, moveFocus, expected) => {
+    const pending = deferred();
+    handlers["POST /projects/7/submit"] = () => pending.promise;
     await render(screens[0][1]());
     await writeWithKeyboard();
     await press("Enter");
+    await act(async () => moveFocus());
+    await act(async () => pending.reject(new Error("서버 오류")));
     await flush();
-    expect(focused().textContent).toBe("제출");
+    expect(focused().textContent).toBe(expected);
   });
 
   it("접힌 평가 영역의 수정·취소 버튼은 펼친 뒤에만 초점을 받는다", async () => {
@@ -238,6 +246,51 @@ describe("과제 제출 팝업", () => {
     await press("Enter");
     expect(focused().getAttribute("aria-expanded")).toBe("true");
     expect(canReachCancel()).toBe(true);
+  });
+});
+
+describe("대화상자의 비활성화된 요소", () => {
+  /** 마지막 버튼이 비활성화된 대화상자를 열고, 닫으면 연 버튼도 비활성화되는 화면입니다. */
+  function DisabledDialog() {
+    const [state, setState] = useState<"before" | "open" | "closed">("before");
+    const dialogRef = useRef<HTMLDivElement | null>(null);
+    const fallbackFocusRef = useRef<HTMLParagraphElement | null>(null);
+    useDialogFocus({
+      isOpen: state === "open",
+      dialogRef,
+      onEscape: () => setState("closed"),
+      fallbackFocusRef,
+    });
+
+    return createElement(
+      "div",
+      null,
+      createElement("button", { disabled: state === "closed", onClick: () => setState("open") }, "열기"),
+      createElement("p", { ref: fallbackFocusRef, tabIndex: -1 }, "대신 받을 곳"),
+      state === "open" &&
+        createElement(
+          "div",
+          { ref: dialogRef, tabIndex: -1 },
+          createElement("button", { disabled: true, tabIndex: 0 }, "비활성 처음"),
+          createElement("button", null, "처음"),
+          createElement("button", null, "끝"),
+          createElement("button", { disabled: true, tabIndex: 0 }, "비활성 끝"),
+        ),
+    );
+  }
+
+  it("tabIndex가 0이어도 순환에서 제외하고, 연 버튼이 비활성화되면 대신 지정한 요소로 복원한다", async () => {
+    await render(createElement(DisabledDialog));
+    await tabTo(hasText("열기"));
+    await press("Enter");
+    expect(focused().textContent).toBe("처음");
+    await press("Tab", { shiftKey: true });
+    expect(focused().textContent).toBe("끝");
+    await press("Tab");
+    expect(focused().textContent).toBe("처음");
+
+    await press("Escape");
+    expect(focused().textContent).toBe("대신 받을 곳");
   });
 });
 

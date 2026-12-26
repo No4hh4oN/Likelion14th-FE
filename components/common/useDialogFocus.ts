@@ -2,13 +2,13 @@
 
 import { useEffect, useEffectEvent, type RefObject } from "react";
 
-/** 키보드로 초점을 옮길 수 있는 요소의 선택자입니다. 화면에 보이는지는 따로 확인합니다. */
+/** 키보드로 초점을 옮길 수 있는 요소의 선택자입니다. 비활성화됐거나 숨겨졌는지는 canReceiveFocus로 확인합니다. */
 const FOCUSABLE_SELECTOR = [
   "a[href]",
-  "button:not(:disabled)",
-  "input:not(:disabled)",
-  "select:not(:disabled)",
-  "textarea:not(:disabled)",
+  "button",
+  "input",
+  "select",
+  "textarea",
   "[contenteditable='true']",
   "[tabindex]",
 ].join(",");
@@ -21,7 +21,7 @@ type UseDialogFocusOptions = {
   dialogRef: RefObject<HTMLElement | null>;
   /** Escape를 눌렀을 때 실행할 동작. 닫으면 안 되는 상태인지는 호출자가 판단합니다. */
   onEscape: () => void;
-  /** 대화상자를 연 요소가 닫는 시점에 사라졌을 때 대신 초점을 받을 요소 */
+  /** 대화상자를 연 요소가 닫는 시점에 사라졌거나 비활성화됐을 때 대신 초점을 받을 요소 */
   fallbackFocusRef?: RefObject<HTMLElement | null>;
 };
 
@@ -41,6 +41,21 @@ function isDisplayed(element: HTMLElement) {
 }
 
 /**
+ * 지금 초점을 받을 수 있는 요소인지 확인합니다. 비활성화된 버튼은 tabIndex가 0이어도 초점을 받지 못하므로 제외합니다.
+ *
+ * @param element 확인할 요소
+ * @returns 문서에 있고 비활성화되거나 숨겨지지 않았으면 true
+ */
+function canReceiveFocus(element: HTMLElement) {
+  return (
+    element.isConnected &&
+    !element.matches(":disabled") &&
+    !element.closest("[inert]") &&
+    isDisplayed(element)
+  );
+}
+
+/**
  * 대화상자 안에서 Tab으로 이동할 수 있는 요소를 문서 순서대로 찾습니다.
  * jsdom은 여러 선택자를 묶어 조회하면 문서 순서를 지키지 않으므로 전체 요소를 순서대로 걸러 냅니다.
  *
@@ -50,7 +65,8 @@ function getFocusableElements(dialog: HTMLElement) {
   return [...dialog.querySelectorAll<HTMLElement>("*")].filter(
     (element) =>
       element.matches(FOCUSABLE_SELECTOR) &&
-      element.tabIndex >= 0 && !element.closest("[inert]") && isDisplayed(element),
+      element.tabIndex >= 0 &&
+      canReceiveFocus(element),
   );
 }
 
@@ -91,9 +107,10 @@ export function useDialogFocus({
     }
   });
 
-  /** 대화상자를 연 요소로 초점을 되돌립니다. 그 요소가 사라졌으면 대신 지정한 요소로 보냅니다. */
+  /** 대화상자를 연 요소로 초점을 되돌립니다. 그 요소가 초점을 받을 수 없으면 대신 지정한 요소로 보냅니다. */
   const restoreFocus = useEffectEvent((trigger: HTMLElement | null) => {
-    const target = trigger?.isConnected ? trigger : fallbackFocusRef?.current;
+    const target =
+      trigger && canReceiveFocus(trigger) ? trigger : fallbackFocusRef?.current;
     target?.focus({ preventScroll: true });
   });
 
