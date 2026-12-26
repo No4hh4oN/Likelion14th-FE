@@ -13,7 +13,7 @@ import {
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
-import { getAccessToken } from "@/lib/axios";
+import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
 import {
   createApplicationDraft,
   getActiveRecruitment,
@@ -331,6 +331,51 @@ const createEmptyAnswers = (count: number) =>
   Array.from({ length: count }, () => "");
 
 /**
+ * 현재 로그인 계정을 구분하는 키를 반환합니다.
+ * 토큰 재발급은 같은 계정으로, 로그아웃과 계정 전환은 다른 계정으로 판정하기 위해 토큰의 계정 식별자를 비교합니다.
+ * 서로 다른 식별자 필드의 값이 우연히 같아도 구분되도록 필드 이름을 접두사로 붙입니다.
+ * @returns `loginId:값` 형태의 계정 키. 유효한 식별자가 없는 토큰이면 `token:원문`, 로그아웃 상태면 null
+ */
+const getAccountKey = (): string | null => {
+  /** 저장소에 있는 현재 액세스 토큰입니다. 다른 탭에서 바꾼 값도 즉시 반영됩니다. */
+  const accessToken = getAccessToken();
+  if (!accessToken) {
+    return null;
+  }
+
+  try {
+    /** JWT payload의 base64url 문자열을 atob가 읽을 수 있는 base64로 바꾼 값입니다. */
+    const payload = accessToken
+      .split(".")[1]
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+    /** payload의 UTF-8 바이트입니다. atob 결과를 그대로 읽으면 한글 같은 비ASCII 식별자가 깨집니다. */
+    const bytes = Uint8Array.from(window.atob(payload), (char) =>
+      char.charCodeAt(0),
+    );
+    /** 백엔드 토큰에 담긴 정보입니다. 값의 타입을 보장할 수 없어 사용 전에 검사합니다. */
+    const claims = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    ) as Record<string, unknown>;
+
+    for (const field of ["loginId", "sub", "userId"]) {
+      /** 계정 식별자 후보입니다. 비어 있지 않은 문자열이나 유한한 숫자만 사용합니다. */
+      const value = claims[field];
+      if (typeof value === "string" && value.trim()) {
+        return `${field}:${value.trim()}`;
+      }
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return `${field}:${value}`;
+      }
+    }
+  } catch {
+    // 계정 정보를 읽을 수 없는 토큰은 아래에서 토큰 원문으로 비교합니다.
+  }
+
+  return `token:${accessToken}`;
+};
+
+/**
  * 질문 카드 섹션 공통 스타일 클래스
  */
 const sectionCardClass =
@@ -420,6 +465,7 @@ function ApplyPageContent() {
   >([]);
   /**
    * 현재 편집 중인 지원서 ID입니다.
+   * 저장 시 이 ID의 답변 전체를 덮어쓰므로, 기존 답변 복원을 마쳤거나 이 화면에서 새로 생성한 경우에만 설정합니다.
    */
   const [applicationId, setApplicationId] = useState<number | null>(null);
   /**
@@ -428,13 +474,13 @@ function ApplyPageContent() {
   const [applicationStatus, setApplicationStatus] =
     useState<ApplicationStatus | null>(null);
   /**
-   * 현재 사용자의 지원서 수정 가능 여부입니다.
+   * 서버가 내려준 지원서 수정 허용 여부입니다. 화면에서는 조회 상태까지 반영한 canEditApplication을 사용합니다.
    */
-  const [canEditApplication, setCanEditApplication] = useState(true);
+  const [isEditAllowed, setIsEditAllowed] = useState(true);
   /**
-   * 현재 사용자의 지원서 제출 가능 여부입니다.
+   * 서버가 내려준 지원서 제출 허용 여부입니다. 화면에서는 조회 상태까지 반영한 canSubmitApplication을 사용합니다.
    */
-  const [canSubmitApplication, setCanSubmitApplication] = useState(true);
+  const [isSubmitAllowed, setIsSubmitAllowed] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -446,7 +492,32 @@ function ApplyPageContent() {
   const [actionErrorMessage, setActionErrorMessage] = useState("");
   const [activeRecruitment, setActiveRecruitment] =
     useState<ActiveRecruitmentResponse | null>(null);
+  /**
+   * 모집 정보와 기존 지원서 조회 결과에 따른 화면 상태입니다.
+   */
   const [pageStatus, setPageStatus] = useState<ApplyPageStatus>("loading");
+  /**
+   * 초기 조회를 다시 실행하기 위한 재시도 횟수입니다.
+   */
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  /**
+   * 가장 최근에 시작한 초기 조회의 순번입니다.
+   * 재조회, 언마운트, 로그아웃, 계정 전환 때 증가하며 이전 순번의 조회와 저장 작업은 모두 중단됩니다.
+   */
+  const loadSequenceRef = useRef(0);
+  /**
+   * 현재 화면의 답변을 불러온 초기 조회의 순번입니다. 저장 작업은 이 순번이 최신일 때만 진행합니다.
+   */
+  const [loadedSequence, setLoadedSequence] = useState(0);
+  /**
+   * 가장 최근 초기 조회를 시작한 계정입니다. 로그아웃과 계정 전환을 감지하는 기준입니다.
+   */
+  const accountKeyRef = useRef<string | null>(null);
+  /**
+   * 마지막 저장·제출·업로드 작업입니다.
+   * 재조회가 저장 전 답변을 읽거나 이전 저장이 새 저장보다 늦게 반영되지 않도록, 재조회는 이 작업이 끝난 뒤 시작합니다.
+   */
+  const pendingWriteRef = useRef<Promise<void> | null>(null);
   const [loadErrorMessage, setLoadErrorMessage] = useState("");
   const [isPartQuestionGuideOpen, setIsPartQuestionGuideOpen] = useState(false);
   const [apiCommonQuestions, setApiCommonQuestions] = useState<QuestionItem[]>(
@@ -460,6 +531,18 @@ function ApplyPageContent() {
     [apiPartQuestionMap, selectedPart],
   );
   const selectedPartQuestionGuideText = partQuestionGuideTextMap[selectedPart];
+  /**
+   * 신규 작성임을 확인했거나 기존 답변 복원을 마쳐, 화면의 답변을 저장해도 되는 상태인지 여부입니다.
+   */
+  const isApplicationLoaded = pageStatus === "new" || pageStatus === "restored";
+  /**
+   * 현재 사용자의 지원서 수정 가능 여부입니다.
+   */
+  const canEditApplication = isApplicationLoaded && isEditAllowed;
+  /**
+   * 현재 사용자의 지원서 제출 가능 여부입니다.
+   */
+  const canSubmitApplication = isApplicationLoaded && isSubmitAllowed;
   /**
    * 저장/제출/파일 업로드 중 하나라도 진행 중인지 여부입니다.
    */
@@ -490,11 +573,72 @@ function ApplyPageContent() {
     ? `PDF만 업로드 가능 (최대 ${MAX_PORTFOLIO_FILES}개, 남은 ${remainingPortfolioFileSlots}개)`
     : `최대 ${MAX_PORTFOLIO_FILES}개 업로드를 완료했습니다.`;
 
+  /**
+   * 해당 순번의 조회와 그 결과로 시작한 작업을 계속 진행해도 되는지 확인합니다.
+   * 다른 탭의 계정 전환은 이벤트보다 저장소에 먼저 반영되므로 현재 계정도 함께 비교합니다.
+   * @param sequence 확인할 초기 조회 순번
+   * @returns 재조회, 언마운트, 로그아웃, 계정 전환으로 무효화되지 않았으면 true
+   */
+  const isCurrentLoad = useCallback(
+    (sequence: number) =>
+      sequence === loadSequenceRef.current &&
+      getAccountKey() === accountKeyRef.current,
+    [],
+  );
+
+  /**
+   * 이전 지원서나 이전 계정의 값이 다음 저장에 섞이지 않도록 편집 대상, 답변, 첨부를 모두 비웁니다.
+   */
+  const resetApplicationForm = useCallback(() => {
+    setApplicationId(null);
+    setApplicationStatus(null);
+    setCommonAnswers([]);
+    setPartAnswers(emptyPartAnswerMap);
+    setPortfolioUrl("");
+    setUploadedPortfolioFiles([]);
+    setReplaceTargetFileId(null);
+    setActionMessage("");
+    setActionErrorMessage("");
+  }, []);
+
   useEffect(() => {
-    let isMounted = true;
+    /**
+     * 로그아웃이나 계정 전환을 감지하면 진행 중인 작업을 무효화하고 현재 계정 기준으로 다시 조회합니다.
+     * 같은 계정의 토큰 재발급에서는 작성 중인 답변을 유지합니다.
+     */
+    const handleSessionChange = () => {
+      if (getAccountKey() === accountKeyRef.current) {
+        return;
+      }
+
+      loadSequenceRef.current += 1;
+      resetApplicationForm();
+      setPageStatus("loading");
+      setLoadAttempt((prev) => prev + 1);
+    };
+
+    window.addEventListener(AUTH_CHANGED_EVENT, handleSessionChange);
+    window.addEventListener("storage", handleSessionChange);
+    return () => {
+      window.removeEventListener(AUTH_CHANGED_EVENT, handleSessionChange);
+      window.removeEventListener("storage", handleSessionChange);
+    };
+  }, [resetApplicationForm]);
+
+  useEffect(() => {
+    /** 이번 초기 조회의 순번입니다. */
+    const loadSequence = ++loadSequenceRef.current;
+    accountKeyRef.current = getAccountKey();
+
+    /**
+     * 이 조회가 여전히 최신 조회인지 확인합니다.
+     * @returns 이 조회의 응답을 화면에 반영해도 되면 true
+     */
+    const isLatestLoad = () => isCurrentLoad(loadSequence);
 
     /**
      * 모집 정보, 질문, 기존 지원서 데이터를 한 번에 로드합니다.
+     * 기존 지원서 조회에 실패하면 빈 폼을 열지 않고 applicationError 상태로 전환합니다.
      */
     const loadActiveRecruitment = async () => {
       const accessToken = getAccessToken();
@@ -505,10 +649,18 @@ function ApplyPageContent() {
 
       setPageStatus("loading");
       setLoadErrorMessage("");
+      setIsSaving(false);
+      setIsSubmitting(false);
+      setIsUploadingFile(false);
+
+      await pendingWriteRef.current;
+      if (!isLatestLoad()) {
+        return;
+      }
 
       try {
         const recruitment = await getActiveRecruitment();
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
 
@@ -544,7 +696,7 @@ function ApplyPageContent() {
         const questionResponse = await getDocumentQuestions(
           recruitment.recruitmentId,
         );
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
 
@@ -589,6 +741,24 @@ function ApplyPageContent() {
             (part) => groupedPartQuestions[part].length > 0,
           ) ?? "front-end";
 
+        /** URL로 수정을 요청한 지원서 ID입니다. 값이 없거나 숫자가 아니면 어떤 지원서와도 일치하지 않습니다. */
+        const requestedApplicationId = Number(requestedApplicationIdRaw);
+
+        /**
+         * 제출 완료 화면으로 보내야 하는 지원서인지 확인합니다.
+         * @param id 현재 모집의 기존 지원서 ID
+         * @param status 정규화한 지원서 상태
+         * @returns 제출을 마쳤고 URL로 수정을 요청한 지원서가 아니면 true
+         */
+        const shouldOpenCompletePage = (
+          id: number,
+          status: ApplicationStatus | null,
+        ) =>
+          status === "SUBMITTED" &&
+          !(requestedApplicationIdRaw && requestedApplicationId === id);
+
+        /** 조회를 마친 뒤 전환할 화면 상태입니다. 기존 지원서 복원을 마친 경우에만 restored로 바꿉니다. */
+        let nextPageStatus: ApplyPageStatus = "new";
         let nextSelectedPart = firstPartWithQuestions;
         let nextApplicationId: number | null = null;
         let nextApplicationStatus: ApplicationStatus | null = null;
@@ -612,13 +782,30 @@ function ApplyPageContent() {
 
         try {
           const applicationList = await getApplications();
+          if (!isLatestLoad()) {
+            return;
+          }
+
           const existingApplication = applicationList.items.find(
             (item) => item.recruitmentId === recruitment.recruitmentId,
           );
 
           if (existingApplication) {
-            nextApplicationId = existingApplication.applicationId;
             nextApplicationStatus = normalizeStatus(existingApplication.status);
+
+            // 완료 화면 이동에는 답변이 필요 없으므로 상세 조회 성공 여부와 무관하게 이동합니다.
+            if (
+              shouldOpenCompletePage(
+                existingApplication.applicationId,
+                nextApplicationStatus,
+              )
+            ) {
+              router.replace(
+                `/14/apply/complete?applicationId=${existingApplication.applicationId}`,
+              );
+              return;
+            }
+
             nextCanEditApplication =
               typeof existingApplication.canEdit === "boolean"
                 ? existingApplication.canEdit
@@ -631,6 +818,10 @@ function ApplyPageContent() {
             const detail = await getApplicationDetail(
               existingApplication.applicationId,
             );
+            if (!isLatestLoad()) {
+              return;
+            }
+
             const detailPart = toPartKey(detail.applyPart);
             if (detailPart) {
               nextSelectedPart = detailPart;
@@ -672,9 +863,18 @@ function ApplyPageContent() {
             if (detailStatus) {
               nextApplicationStatus = detailStatus;
             }
+
+            nextApplicationId = existingApplication.applicationId;
+            nextPageStatus = "restored";
           }
         } catch {
-          // If existing application lookup fails, keep empty form state.
+          if (!isLatestLoad()) {
+            return;
+          }
+          // 기존 지원서 유무나 답변을 확인하지 못했으므로, 빈 답변이 저장되지 않도록 폼을 열지 않습니다.
+          resetApplicationForm();
+          setPageStatus("applicationError");
+          return;
         }
 
         setSelectedPart(nextSelectedPart);
@@ -686,21 +886,14 @@ function ApplyPageContent() {
         setUploadedPortfolioFiles(nextUploadedPortfolioFiles);
         setApplicationId(nextApplicationId);
         setApplicationStatus(nextApplicationStatus);
-        setCanEditApplication(nextCanEditApplication);
-        setCanSubmitApplication(nextCanSubmitApplication);
+        setIsEditAllowed(nextCanEditApplication);
+        setIsSubmitAllowed(nextCanSubmitApplication);
         setActionMessage("");
         setActionErrorMessage("");
 
-        const requestedApplicationId = Number(requestedApplicationIdRaw);
-        const isEditRequestForSubmitted =
-          !!requestedApplicationIdRaw &&
-          Number.isFinite(requestedApplicationId) &&
-          requestedApplicationId === nextApplicationId;
-
         if (
-          nextApplicationStatus === "SUBMITTED" &&
           nextApplicationId &&
-          !isEditRequestForSubmitted
+          shouldOpenCompletePage(nextApplicationId, nextApplicationStatus)
         ) {
           router.replace(
             `/14/apply/complete?applicationId=${nextApplicationId}`,
@@ -708,9 +901,10 @@ function ApplyPageContent() {
           return;
         }
 
-        setPageStatus("ready");
+        setLoadedSequence(loadSequence);
+        setPageStatus(nextPageStatus);
       } catch {
-        if (!isMounted) {
+        if (!isLatestLoad()) {
           return;
         }
         setPageStatus("error");
@@ -723,9 +917,16 @@ function ApplyPageContent() {
     void loadActiveRecruitment();
 
     return () => {
-      isMounted = false;
+      loadSequenceRef.current += 1;
     };
-  }, [buildResultRedirectHref, requestedApplicationIdRaw, router]);
+  }, [
+    buildResultRedirectHref,
+    isCurrentLoad,
+    loadAttempt,
+    requestedApplicationIdRaw,
+    resetApplicationForm,
+    router,
+  ]);
 
   useEffect(() => {
     setIsPartQuestionGuideOpen(false);
@@ -801,6 +1002,54 @@ function ApplyPageContent() {
   };
 
   /**
+   * 기존 지원서 조회에 실패한 화면에서 초기 조회를 처음부터 다시 실행합니다.
+   */
+  const handleRetryLoad = () => {
+    setLoadAttempt((prev) => prev + 1);
+  };
+
+  /**
+   * 저장·제출·업로드 작업을 현재 화면의 조회 순번에 묶어 실행합니다.
+   * 작업이 무효화되면 진행 표시와 오류 문구를 바꾸지 않습니다. 진행 표시는 재조회가 초기화합니다.
+   * @param setIsRunning 작업 진행 표시를 바꾸는 상태 setter
+   * @param failureMessage 작업 실패 시 표시할 문구
+   * @param write 실제 작업. 응답을 받을 때마다 isCurrent를 확인하고 false면 다음 요청, 상태 변경, 화면 이동 없이 끝내야 합니다.
+   */
+  const runApplicationWrite = async (
+    setIsRunning: (isRunning: boolean) => void,
+    failureMessage: string,
+    write: (isCurrent: () => boolean) => Promise<void>,
+  ) => {
+    /** 작업을 시작한 화면이 여전히 최신 화면인지 확인합니다. */
+    const isCurrent = () => isCurrentLoad(loadedSequence);
+    if (!isCurrent()) {
+      return;
+    }
+
+    setIsRunning(true);
+    setActionMessage("");
+    setActionErrorMessage("");
+
+    /** 실패를 내부에서 처리해, 완료를 기다리는 재조회에 오류를 전파하지 않습니다. */
+    const execute = async () => {
+      try {
+        await write(isCurrent);
+      } catch {
+        if (isCurrent()) {
+          setActionErrorMessage(failureMessage);
+        }
+      } finally {
+        if (isCurrent()) {
+          setIsRunning(false);
+        }
+      }
+    };
+
+    pendingWriteRef.current = execute();
+    await pendingWriteRef.current;
+  };
+
+  /**
    * DRAFT 상태 지원서를 저장합니다.
    */
   const handleSaveDraft = async () => {
@@ -808,35 +1057,35 @@ function ApplyPageContent() {
       return;
     }
 
-    setIsSaving(true);
-    setActionMessage("");
-    setActionErrorMessage("");
+    await runApplicationWrite(
+      setIsSaving,
+      "임시 저장에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      async (isCurrent) => {
+        const isNewDraft = !applicationId;
+        const payload = buildDraftPayload(isNewDraft);
 
-    try {
-      const isNewDraft = !applicationId;
-      const payload = buildDraftPayload(isNewDraft);
+        if (applicationId) {
+          const updated = await updateApplicationDraft(applicationId, payload);
+          if (!isCurrent()) {
+            return;
+          }
+          const nextStatus = normalizeStatus(updated.status);
+          setApplicationStatus(nextStatus ?? "DRAFT");
+        } else {
+          const created = await createApplicationDraft(
+            activeRecruitment.recruitmentId,
+            payload,
+          );
+          if (!isCurrent()) {
+            return;
+          }
+          setApplicationId(created.applicationId);
+          setApplicationStatus("DRAFT");
+        }
 
-      if (applicationId) {
-        const updated = await updateApplicationDraft(applicationId, payload);
-        const nextStatus = normalizeStatus(updated.status);
-        setApplicationStatus(nextStatus ?? "DRAFT");
-      } else {
-        const created = await createApplicationDraft(
-          activeRecruitment.recruitmentId,
-          payload,
-        );
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
-      }
-
-      setActionMessage("임시 저장이 완료되었습니다.");
-    } catch {
-      setActionErrorMessage(
-        "임시 저장에 실패했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsSaving(false);
-    }
+        setActionMessage("임시 저장이 완료되었습니다.");
+      },
+    );
   };
 
   /**
@@ -853,23 +1102,23 @@ function ApplyPageContent() {
       return;
     }
 
-    setIsSaving(true);
-    setActionMessage("");
-    setActionErrorMessage("");
-
-    try {
-      const payload = buildDraftPayload();
-      const updated = await updateSubmittedApplication(applicationId, payload);
-      const nextStatus = normalizeStatus(updated.status);
-      setApplicationStatus(nextStatus ?? "SUBMITTED");
-      setActionMessage("지원서 수정이 완료되었습니다.");
-    } catch {
-      setActionErrorMessage(
-        "지원서 수정에 실패했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsSaving(false);
-    }
+    await runApplicationWrite(
+      setIsSaving,
+      "지원서 수정에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      async (isCurrent) => {
+        const payload = buildDraftPayload();
+        const updated = await updateSubmittedApplication(
+          applicationId,
+          payload,
+        );
+        if (!isCurrent()) {
+          return;
+        }
+        const nextStatus = normalizeStatus(updated.status);
+        setApplicationStatus(nextStatus ?? "SUBMITTED");
+        setActionMessage("지원서 수정이 완료되었습니다.");
+      },
+    );
   };
 
   /**
@@ -893,41 +1142,46 @@ function ApplyPageContent() {
       return;
     }
 
-    setIsSubmitting(true);
-    setActionMessage("");
-    setActionErrorMessage("");
+    await runApplicationWrite(
+      setIsSubmitting,
+      "지원서 제출에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      async (isCurrent) => {
+        const payload = buildDraftPayload();
+        let targetApplicationId = applicationId;
 
-    try {
-      const payload = buildDraftPayload();
-      let targetApplicationId = applicationId;
+        if (targetApplicationId) {
+          await updateApplicationDraft(targetApplicationId, payload);
+          if (!isCurrent()) {
+            return;
+          }
+        } else {
+          const created = await createApplicationDraft(
+            activeRecruitment.recruitmentId,
+            payload,
+          );
+          if (!isCurrent()) {
+            return;
+          }
+          targetApplicationId = created.applicationId;
+          setApplicationId(created.applicationId);
+          setApplicationStatus("DRAFT");
+        }
 
-      if (targetApplicationId) {
-        await updateApplicationDraft(targetApplicationId, payload);
-      } else {
-        const created = await createApplicationDraft(
-          activeRecruitment.recruitmentId,
-          payload,
+        if (!targetApplicationId) {
+          throw new Error("MISSING_APPLICATION_ID");
+        }
+
+        const submitted = await submitApplication(targetApplicationId);
+        if (!isCurrent()) {
+          return;
+        }
+        const nextStatus = normalizeStatus(submitted.status);
+        setApplicationStatus(nextStatus ?? "SUBMITTED");
+        router.replace(
+          `/14/apply/complete?applicationId=${targetApplicationId}`,
         );
-        targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
-      }
-
-      if (!targetApplicationId) {
-        throw new Error("MISSING_APPLICATION_ID");
-      }
-
-      const submitted = await submitApplication(targetApplicationId);
-      const nextStatus = normalizeStatus(submitted.status);
-      setApplicationStatus(nextStatus ?? "SUBMITTED");
-      router.replace(`/14/apply/complete?applicationId=${targetApplicationId}`);
-      return;
-    } catch {
-      setActionErrorMessage(
-        "지원서 제출에 실패했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsSubmitting(false);
-    }
+      },
+    );
   };
 
   /**
@@ -971,64 +1225,64 @@ function ApplyPageContent() {
       return;
     }
 
-    setIsUploadingFile(true);
-    setActionMessage("");
-    setActionErrorMessage("");
+    await runApplicationWrite(
+      setIsUploadingFile,
+      "파일 업로드에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      async (isCurrent) => {
+        let targetApplicationId = applicationId;
 
-    try {
-      let targetApplicationId = applicationId;
-
-      if (!targetApplicationId) {
-        if (!activeRecruitment) {
-          throw new Error("MISSING_RECRUITMENT");
+        if (!targetApplicationId) {
+          if (!activeRecruitment) {
+            throw new Error("MISSING_RECRUITMENT");
+          }
+          const created = await createApplicationDraft(
+            activeRecruitment.recruitmentId,
+            buildDraftPayload(true),
+          );
+          if (!isCurrent()) {
+            return;
+          }
+          targetApplicationId = created.applicationId;
+          setApplicationId(created.applicationId);
+          setApplicationStatus("DRAFT");
         }
-        const created = await createApplicationDraft(
-          activeRecruitment.recruitmentId,
-          buildDraftPayload(true),
-        );
-        targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
-      }
 
-      const uploadedFiles: UploadedPortfolioFile[] = [];
+        const uploadedFiles: UploadedPortfolioFile[] = [];
 
-      for (const selectedFile of selectedFiles) {
-        const uploaded = await uploadApplicationFile(
-          targetApplicationId,
-          selectedFile,
-        );
-        uploadedFiles.push({
-          fileId: uploaded.fileId,
-          originalName: normalizePortfolioFileName(
-            uploaded.fileId,
-            uploaded.originalName ?? selectedFile.name,
-          ),
+        for (const selectedFile of selectedFiles) {
+          const uploaded = await uploadApplicationFile(
+            targetApplicationId,
+            selectedFile,
+          );
+          if (!isCurrent()) {
+            return;
+          }
+          uploadedFiles.push({
+            fileId: uploaded.fileId,
+            originalName: normalizePortfolioFileName(
+              uploaded.fileId,
+              uploaded.originalName ?? selectedFile.name,
+            ),
+          });
+        }
+
+        setUploadedPortfolioFiles((prev) => {
+          const existingFileIds = new Set(prev.map((file) => file.fileId));
+          const uniqueUploadedFiles = uploadedFiles.filter(
+            (file) => !existingFileIds.has(file.fileId),
+          );
+          return [...prev, ...uniqueUploadedFiles];
         });
-      }
 
-      setUploadedPortfolioFiles((prev) => {
-        const existingFileIds = new Set(prev.map((file) => file.fileId));
-        const uniqueUploadedFiles = uploadedFiles.filter(
-          (file) => !existingFileIds.has(file.fileId),
+        const nextCount = Math.min(
+          MAX_PORTFOLIO_FILES,
+          portfolioFileCount + uploadedFiles.length,
         );
-        return [...prev, ...uniqueUploadedFiles];
-      });
-
-      const nextCount = Math.min(
-        MAX_PORTFOLIO_FILES,
-        portfolioFileCount + uploadedFiles.length,
-      );
-      setActionMessage(
-        `${uploadedFiles.length}개 파일 업로드 완료 (${nextCount}/${MAX_PORTFOLIO_FILES})`,
-      );
-    } catch {
-      setActionErrorMessage(
-        "파일 업로드에 실패했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsUploadingFile(false);
-    }
+        setActionMessage(
+          `${uploadedFiles.length}개 파일 업로드 완료 (${nextCount}/${MAX_PORTFOLIO_FILES})`,
+        );
+      },
+    );
   };
 
   /**
@@ -1105,52 +1359,52 @@ function ApplyPageContent() {
       return;
     }
 
-    setIsUploadingFile(true);
-    setActionMessage("");
-    setActionErrorMessage("");
+    setReplaceTargetFileId(null);
+    await runApplicationWrite(
+      setIsUploadingFile,
+      "파일 교체에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      async (isCurrent) => {
+        let targetApplicationId = applicationId;
 
-    try {
-      let targetApplicationId = applicationId;
-
-      if (!targetApplicationId) {
-        if (!activeRecruitment) {
-          throw new Error("MISSING_RECRUITMENT");
+        if (!targetApplicationId) {
+          if (!activeRecruitment) {
+            throw new Error("MISSING_RECRUITMENT");
+          }
+          const created = await createApplicationDraft(
+            activeRecruitment.recruitmentId,
+            buildDraftPayload(true),
+          );
+          if (!isCurrent()) {
+            return;
+          }
+          targetApplicationId = created.applicationId;
+          setApplicationId(created.applicationId);
+          setApplicationStatus("DRAFT");
         }
-        const created = await createApplicationDraft(
-          activeRecruitment.recruitmentId,
-          buildDraftPayload(true),
+
+        const uploaded = await uploadApplicationFile(
+          targetApplicationId,
+          selectedFile,
         );
-        targetApplicationId = created.applicationId;
-        setApplicationId(created.applicationId);
-        setApplicationStatus("DRAFT");
-      }
+        if (!isCurrent()) {
+          return;
+        }
+        const replacementFile: UploadedPortfolioFile = {
+          fileId: uploaded.fileId,
+          originalName: normalizePortfolioFileName(
+            uploaded.fileId,
+            uploaded.originalName ?? selectedFile.name,
+          ),
+        };
 
-      const uploaded = await uploadApplicationFile(
-        targetApplicationId,
-        selectedFile,
-      );
-      const replacementFile: UploadedPortfolioFile = {
-        fileId: uploaded.fileId,
-        originalName: normalizePortfolioFileName(
-          uploaded.fileId,
-          uploaded.originalName ?? selectedFile.name,
-        ),
-      };
-
-      setUploadedPortfolioFiles((prev) =>
-        prev.map((file) =>
-          file.fileId === replaceTargetFileId ? replacementFile : file,
-        ),
-      );
-      setActionMessage("파일을 교체했습니다. 저장/수정/제출 시 반영됩니다.");
-    } catch {
-      setActionErrorMessage(
-        "파일 교체에 실패했습니다. 잠시 후 다시 시도해주세요.",
-      );
-    } finally {
-      setIsUploadingFile(false);
-      setReplaceTargetFileId(null);
-    }
+        setUploadedPortfolioFiles((prev) =>
+          prev.map((file) =>
+            file.fileId === replaceTargetFileId ? replacementFile : file,
+          ),
+        );
+        setActionMessage("파일을 교체했습니다. 저장/수정/제출 시 반영됩니다.");
+      },
+    );
   };
 
   /**
@@ -1194,6 +1448,32 @@ function ApplyPageContent() {
       <section className="bg-background px-4 py-20 text-white lg:px-6">
         <div className="mx-auto max-w-290 rounded-[10px] bg-gray-7 px-6 py-12 text-center">
           {loadErrorMessage}
+        </div>
+      </section>
+    );
+  }
+
+  if (pageStatus === "applicationError") {
+    return (
+      <section className="bg-background px-4 py-20 text-white lg:px-6">
+        <div
+          role="alert"
+          className="mx-auto max-w-290 break-keep rounded-[10px] bg-gray-7 px-6 py-12 text-center"
+        >
+          <h2 className="text-[18px] font-bold lg:text-[24px]">
+            기존 지원서를 불러오지 못했습니다.
+          </h2>
+          <p className="mt-3 text-[14px] leading-[1.6] text-gray-4 lg:text-[16px]">
+            일시적인 오류가 발생해 작성 중인 지원서 정보를 확인하지 못했습니다.
+            기존 답변이 덮어씌워지지 않도록 저장과 제출이 일시 중단되었습니다.
+          </p>
+          <button
+            type="button"
+            onClick={handleRetryLoad}
+            className="mt-6 cursor-pointer rounded-full bg-main-1 px-8 py-3 text-[14px] font-bold text-white-1 lg:text-[16px]"
+          >
+            다시 시도
+          </button>
         </div>
       </section>
     );

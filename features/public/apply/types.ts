@@ -65,11 +65,20 @@ export type DocumentQuestionsResponse = {
 
 /**
  * 지원서 페이지 초기/로딩 상태 타입입니다.
- * TODO: enum값 맞는지 체크
+ * 지원서 작성·저장·제출은 `new`와 `restored`에서만 허용합니다.
+ * - loading: 모집 정보, 질문, 기존 지원서를 조회하는 중
+ * - new: 현재 모집에 작성한 지원서가 없음을 확인한 신규 작성
+ * - restored: 기존 지원서의 답변과 첨부 복원을 마침
+ * - applicationError: 기존 지원서 목록 또는 상세 조회 실패(기존 지원서 유무나 내용을 알 수 없음)
+ * - empty: 진행 중인 모집 없음
+ * - closed: 지원 기간 아님
+ * - error: 모집 정보 또는 질문 조회 실패
  */
 export type ApplyPageStatus =
   | "loading"
-  | "ready"
+  | "new"
+  | "restored"
+  | "applicationError"
   | "empty"
   | "closed"
   | "error";
