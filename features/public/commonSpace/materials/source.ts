@@ -53,24 +53,66 @@ export function buildCommonSpaceMaterialSummary(content: string) {
 }
 
 /**
+ * 세션 자료 작성 시각을 최신순 비교용 숫자로 변환한다.
+ *
+ * @param createdAt API가 반환한 자료 작성 시각
+ * @returns epoch 밀리초. 해석할 수 없는 시각은 가장 오래된 자료로 취급하도록 0을 반환한다.
+ */
+function getCommonSpaceMaterialCreatedTime(createdAt: string) {
+  const createdTime = new Date(createdAt).getTime();
+
+  return Number.isNaN(createdTime) ? 0 : createdTime;
+}
+
+/**
+ * 세션 자료 목록에서 작성 시각이 최신인 자료만 추린다.
+ * 상세 조회 전에 호출해 화면에 표시하지 않을 자료의 상세 요청을 막는다.
+ *
+ * @param items 목록 API에서 받은 세션 자료
+ * @param limit 화면에 표시할 최대 자료 수
+ * @returns 최신순으로 정렬한 자료. 작성 시각이 같으면 서버가 내려준 순서를 유지한다.
+ */
+export function getLatestCommonSpaceMaterialItems(
+  items: CommonSpaceMaterialListResult["items"],
+  limit: number,
+) {
+  return [...items]
+    .sort(
+      (leftItem, rightItem) =>
+        getCommonSpaceMaterialCreatedTime(rightItem.createdAt) -
+        getCommonSpaceMaterialCreatedTime(leftItem.createdAt),
+    )
+    .slice(0, limit);
+}
+
+/**
  * 목록 아이템에 상세 본문 기반 요약문을 붙인다.
+ * 전달한 아이템마다 상세를 한 번씩 요청하므로 표시할 자료만 넘겨야 한다.
+ * 일부 상세 조회가 실패해도 거부되지 않으며, 실패한 자료는 요약 없이 목록에 남는다.
+ *
+ * @param dataSource 상세 조회에 사용할 세션 자료 데이터 소스
+ * @param items 요약문을 붙일 세션 자료
+ * @returns 입력 순서와 개수를 유지한 세션 자료
  */
 export async function hydrateCommonSpaceMaterialSummaries(
   dataSource: CommonSpaceMaterialDataSource,
   items: CommonSpaceMaterialListResult["items"],
 ) {
-  const hydratedItems = await Promise.all(
+  const summaryResults = await Promise.allSettled(
     items.map(async (item) => {
       const detail = await dataSource.getDetail(item.id);
 
-      return {
-        ...item,
-        summary: detail ? buildCommonSpaceMaterialSummary(detail.content) : item.summary,
-      };
+      return detail ? buildCommonSpaceMaterialSummary(detail.content) : undefined;
     }),
   );
 
-  return hydratedItems;
+  return items.map((item, index) => {
+    const summaryResult = summaryResults[index];
+    const summary =
+      summaryResult.status === "fulfilled" ? summaryResult.value : undefined;
+
+    return { ...item, summary: summary ?? item.summary };
+  });
 }
 
 /**
