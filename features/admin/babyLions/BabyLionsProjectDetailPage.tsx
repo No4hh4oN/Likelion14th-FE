@@ -6,19 +6,21 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import BabyLionsShell from "./BabyLionsShell";
 import {
   deleteProject,
-  deleteProjectSubmission,
   getProjectDetail,
   getProjectStatus,
-  submitProject,
   updateProject,
-  updateProjectSubmission,
 } from "./api";
+import {
+  getProjectPeriodError,
+  getProjectTrackLabel,
+  getSubmissionStatusLabel,
+  toggleFileId,
+} from "./projectForm";
 import type { ProjectDetail, ProjectStatusItem, ProjectTrack } from "./types";
 import {
   fileListToArray,
   formatDateTime,
   fromLocalDateTimeInputValue,
-  parseNumberList,
   PROJECT_TRACK_OPTIONS,
   toLocalDateTimeInputValue,
 } from "./utils";
@@ -28,19 +30,18 @@ type BabyLionsProjectDetailPageProps = {
   projectId: number;
 };
 
+/**
+ * 과제 수정 폼의 입력값입니다.
+ * deleteFileIds는 저장할 때 삭제할 기존 첨부파일 ID이며, 저장에 성공하기 전까지 유지합니다.
+ */
 type EditFormState = {
   title: string;
   description: string;
   track: ProjectTrack;
   startDate: string;
   endDate: string;
-  deleteFileIdsText: string;
+  deleteFileIds: number[];
 };
-
-/**
- * 과제 제출 API 직접 실행 도구를 개발 환경에서만 노출할지 결정한다.
- */
-const SHOULD_SHOW_SUBMISSION_API_TOOL = process.env.NODE_ENV === "development";
 
 /**
  * 제출 현황판에 표시할 사용자 이름을 정규화한다.
@@ -95,9 +96,14 @@ const EMPTY_EDIT_FORM: EditFormState = {
   track: "COMMON",
   startDate: "",
   endDate: "",
-  deleteFileIdsText: "",
+  deleteFileIds: [],
 };
 
+/**
+ * 관리자가 과제 내용과 첨부파일을 수정하고 제출 현황을 확인하는 화면입니다.
+ *
+ * @param projectId 조회하고 수정할 과제 ID
+ */
 export default function BabyLionsProjectDetailPage({
   projectId,
 }: BabyLionsProjectDetailPageProps) {
@@ -111,11 +117,14 @@ export default function BabyLionsProjectDetailPage({
   const [editFiles, setEditFiles] = useState<File[]>([]);
   const [isUpdating, setIsUpdating] = useState(false);
 
-  const [submitRequestText, setSubmitRequestText] = useState('{"content":""}');
-  const [submitFiles, setSubmitFiles] = useState<File[]>([]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  /** 저장 요청 전에 발견한 입력 오류입니다. API 오류와 구분해 저장 버튼 옆에 표시합니다. */
+  const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
 
+  /**
+   * 과제 상세와 제출 현황을 다시 조회합니다.
+   * 조회에 성공하면 수정 폼, 삭제 선택, 추가 첨부파일을 서버 값 기준으로 초기화합니다.
+   */
   const loadDetail = useCallback(async () => {
     setIsLoading(true);
     setError("");
@@ -166,8 +175,10 @@ export default function BabyLionsProjectDetailPage({
         track: detailResponse.track ?? "COMMON",
         startDate: toLocalDateTimeInputValue(detailResponse.startDate),
         endDate: toLocalDateTimeInputValue(detailResponse.endDate),
-        deleteFileIdsText: "",
+        deleteFileIds: [],
       });
+      setEditFiles([]);
+      setFormError("");
     } catch (loadError) {
       setError(
         getApiErrorMessage(loadError, "과제 상세 정보를 불러오지 못했습니다."),
@@ -192,13 +203,22 @@ export default function BabyLionsProjectDetailPage({
     );
   }, [editForm]);
 
+  /**
+   * 과제 수정 내용을 저장합니다.
+   * 기간이 올바르지 않으면 요청하지 않으며, 저장에 실패하면 입력값과 삭제 선택을 그대로 둡니다.
+   */
   const handleUpdateProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canUpdate || isUpdating) return;
 
-    setIsUpdating(true);
     setMessage("");
     setError("");
+
+    const periodError = getProjectPeriodError(editForm.startDate, editForm.endDate);
+    setFormError(periodError ?? "");
+    if (periodError) return;
+
+    setIsUpdating(true);
 
     try {
       const request = {
@@ -207,11 +227,10 @@ export default function BabyLionsProjectDetailPage({
         track: editForm.track,
         startDate: fromLocalDateTimeInputValue(editForm.startDate),
         endDate: fromLocalDateTimeInputValue(editForm.endDate),
-        deleteFileIds: parseNumberList(editForm.deleteFileIdsText),
+        deleteFileIds: editForm.deleteFileIds,
       };
       const responseMessage = await updateProject(projectId, request, editFiles);
       setMessage(responseMessage || "과제를 수정했습니다.");
-      setEditFiles([]);
       await loadDetail();
     } catch {
       setError("과제 수정에 실패했습니다.");
@@ -234,70 +253,6 @@ export default function BabyLionsProjectDetailPage({
       setError("과제 삭제(비활성화)에 실패했습니다.");
     } finally {
       setIsUpdating(false);
-    }
-  };
-
-  const parseSubmitRequest = (): unknown | null => {
-    try {
-      return JSON.parse(submitRequestText);
-    } catch {
-      setError("제출 request JSON 형식이 올바르지 않습니다.");
-      return null;
-    }
-  };
-
-  const handleCreateSubmission = async () => {
-    if (isSubmitting) return;
-    const request = parseSubmitRequest();
-    if (!request) return;
-
-    setIsSubmitting(true);
-    setMessage("");
-    setError("");
-    try {
-      const responseMessage = await submitProject(projectId, request, submitFiles);
-      setMessage(responseMessage || "과제를 제출했습니다.");
-      await loadDetail();
-    } catch {
-      setError("과제 제출에 실패했습니다.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleUpdateSubmission = async () => {
-    if (isSubmitting) return;
-    const request = parseSubmitRequest();
-    if (!request) return;
-
-    setIsSubmitting(true);
-    setMessage("");
-    setError("");
-    try {
-      const responseMessage = await updateProjectSubmission(projectId, request, submitFiles);
-      setMessage(responseMessage || "제출물을 수정했습니다.");
-      await loadDetail();
-    } catch {
-      setError("제출 수정에 실패했습니다.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleDeleteSubmission = async () => {
-    if (isSubmitting || !confirm("제출을 취소(삭제)할까요?")) return;
-
-    setIsSubmitting(true);
-    setMessage("");
-    setError("");
-    try {
-      const responseMessage = await deleteProjectSubmission(projectId);
-      setMessage(responseMessage || "제출을 삭제했습니다.");
-      await loadDetail();
-    } catch {
-      setError("제출 삭제에 실패했습니다.");
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -339,7 +294,7 @@ export default function BabyLionsProjectDetailPage({
               </div>
               <div>
                 <dt className="font-semibold text-gray-2">트랙</dt>
-                <dd>{detail.track ?? "COMMON"}</dd>
+                <dd>{getProjectTrackLabel(detail.track)}</dd>
               </div>
               <div>
                 <dt className="font-semibold text-gray-2">시작</dt>
@@ -409,24 +364,26 @@ export default function BabyLionsProjectDetailPage({
               >
                 {PROJECT_TRACK_OPTIONS.map((track) => (
                   <option key={track} value={track}>
-                    {track === "COMMON" ? "공통(COMMON)" : track}
+                    {getProjectTrackLabel(track)}
                   </option>
                 ))}
               </select>
               <input
                 type="datetime-local"
                 value={editForm.startDate}
-                onChange={(event) =>
-                  setEditForm((prev) => ({ ...prev, startDate: event.target.value }))
-                }
+                onChange={(event) => {
+                  setEditForm((prev) => ({ ...prev, startDate: event.target.value }));
+                  setFormError("");
+                }}
                 className="h-11 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
               />
               <input
                 type="datetime-local"
                 value={editForm.endDate}
-                onChange={(event) =>
-                  setEditForm((prev) => ({ ...prev, endDate: event.target.value }))
-                }
+                onChange={(event) => {
+                  setEditForm((prev) => ({ ...prev, endDate: event.target.value }));
+                  setFormError("");
+                }}
                 className="h-11 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
               />
             </div>
@@ -440,14 +397,48 @@ export default function BabyLionsProjectDetailPage({
               className="mt-3 w-full rounded-md border border-[#5d6478] bg-[#454c5d] p-3 text-sm outline-none focus:border-main-1"
             />
 
-            <input
-              value={editForm.deleteFileIdsText}
-              onChange={(event) =>
-                setEditForm((prev) => ({ ...prev, deleteFileIdsText: event.target.value }))
-              }
-              placeholder="삭제할 fileId 목록 (예: 1,2,3)"
-              className="mt-3 h-11 w-full rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
-            />
+            {detail.files.length > 0 && (
+              <fieldset disabled={isUpdating} className="mt-3 min-w-0">
+                <legend className="text-sm text-gray-3">첨부 파일</legend>
+                <ul className="mt-1 space-y-2">
+                  {detail.files.map((file) => {
+                    const isDeleteSelected = editForm.deleteFileIds.includes(file.fileId);
+
+                    return (
+                      <li key={file.fileId}>
+                        <label className="flex cursor-pointer items-center gap-3 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 py-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={isDeleteSelected}
+                            onChange={() =>
+                              setEditForm((prev) => ({
+                                ...prev,
+                                deleteFileIds: toggleFileId(prev.deleteFileIds, file.fileId),
+                              }))
+                            }
+                            className="shrink-0"
+                          />
+                          <span
+                            className={`min-w-0 flex-1 break-all ${
+                              isDeleteSelected ? "text-gray-4 line-through" : "text-gray-2"
+                            }`}
+                          >
+                            #{file.fileId} {file.originalFileName}
+                          </span>
+                          <span
+                            className={`shrink-0 ${
+                              isDeleteSelected ? "font-semibold text-[#ff9ea8]" : "text-gray-3"
+                            }`}
+                          >
+                            {isDeleteSelected ? "삭제 예정" : "삭제 선택"}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </fieldset>
+            )}
 
             <label className="mt-3 block text-sm text-gray-3">추가 첨부 파일</label>
             <input
@@ -457,63 +448,21 @@ export default function BabyLionsProjectDetailPage({
               className="mt-1 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
             />
 
-            <button
-              type="submit"
-              disabled={!canUpdate || isUpdating}
-              className="mt-4 rounded-lg bg-main-1 px-5 py-2 text-sm font-semibold disabled:opacity-60"
-            >
-              {isUpdating ? "수정 중..." : "과제 수정"}
-            </button>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={!canUpdate || isUpdating}
+                className="rounded-lg bg-main-1 px-5 py-2 text-sm font-semibold disabled:opacity-60"
+              >
+                {isUpdating ? "수정 중..." : "과제 수정"}
+              </button>
+              {formError && (
+                <p role="alert" className="text-sm text-[#ff9ea8]">
+                  {formError}
+                </p>
+              )}
+            </div>
           </form>
-
-          {SHOULD_SHOW_SUBMISSION_API_TOOL && (
-            <section className="rounded-xl border border-[#43485a] bg-[#363c4a] p-4">
-              <h2 className="text-lg font-semibold">과제 제출 API 테스트/운영</h2>
-              <p className="mt-1 text-sm text-gray-4">
-                제출/수정/삭제 API를 이 화면에서 바로 실행할 수 있습니다.
-              </p>
-
-              <textarea
-                value={submitRequestText}
-                onChange={(event) => setSubmitRequestText(event.target.value)}
-                rows={5}
-                className="mt-3 w-full rounded-md border border-[#5d6478] bg-[#454c5d] p-3 font-mono text-xs outline-none focus:border-main-1"
-              />
-              <input
-                type="file"
-                multiple
-                onChange={(event) => setSubmitFiles(fileListToArray(event.target.files))}
-                className="mt-2 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-[#56607a] file:px-3 file:py-2 file:text-white"
-              />
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleCreateSubmission}
-                  disabled={isSubmitting}
-                  className="rounded-lg bg-main-1 px-4 py-2 text-sm font-semibold disabled:opacity-60"
-                >
-                  제출 생성
-                </button>
-                <button
-                  type="button"
-                  onClick={handleUpdateSubmission}
-                  disabled={isSubmitting}
-                  className="rounded-lg bg-[#56607a] px-4 py-2 text-sm font-semibold disabled:opacity-60"
-                >
-                  제출 수정
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteSubmission}
-                  disabled={isSubmitting}
-                  className="rounded-lg bg-[#a63f4a] px-4 py-2 text-sm font-semibold disabled:opacity-60"
-                >
-                  제출 삭제
-                </button>
-              </div>
-            </section>
-          )}
 
           <section className="rounded-xl border border-[#43485a] bg-[#363c4a] p-4">
             <h2 className="text-lg font-semibold">제출 현황판</h2>
@@ -541,7 +490,7 @@ export default function BabyLionsProjectDetailPage({
                         <td className="px-3 py-2">
                           {getProjectStatusDisplayName(item)}
                         </td>
-                        <td className="px-3 py-2">{item.status}</td>
+                        <td className="px-3 py-2">{getSubmissionStatusLabel(item.status)}</td>
                         <td className="px-3 py-2">
                           {item.submissionId ? (
                             <Link

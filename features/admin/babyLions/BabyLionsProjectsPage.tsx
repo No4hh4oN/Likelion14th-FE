@@ -1,9 +1,10 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BabyLionsShell from "./BabyLionsShell";
 import { createProject, getProjects } from "./api";
+import { getProjectPeriodError, getProjectTrackLabel } from "./projectForm";
 import type { ProjectListItem, ProjectTrack } from "./types";
 import {
   fileListToArray,
@@ -32,6 +33,9 @@ const EMPTY_FORM: ProjectFormState = {
   endDate: "",
 };
 
+/**
+ * 관리자가 트랙별 과제를 조회하고 새 과제를 생성하는 화면입니다.
+ */
 export default function BabyLionsProjectsPage() {
   const [trackFilter, setTrackFilter] = useState<"ALL" | ProjectTrack>("ALL");
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
@@ -40,6 +44,10 @@ export default function BabyLionsProjectsPage() {
 
   const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
   const [files, setFiles] = useState<File[]>([]);
+  /** 비제어 입력인 파일 선택창의 표시값을 생성 성공 후 비우기 위한 참조입니다. */
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 생성 요청 전에 발견한 입력 오류입니다. 목록 조회 오류와 구분해 생성 버튼 옆에 표시합니다. */
+  const [formError, setFormError] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [createMessage, setCreateMessage] = useState("");
 
@@ -70,13 +78,22 @@ export default function BabyLionsProjectsPage() {
     );
   }, [form]);
 
+  /**
+   * 새 과제를 생성합니다.
+   * 기간이 올바르지 않으면 요청하지 않으며, 생성에 성공했을 때만 입력값과 선택 파일을 비웁니다.
+   */
   const handleCreateProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canCreate || isCreating) return;
 
-    setIsCreating(true);
     setCreateMessage("");
     setError("");
+
+    const periodError = getProjectPeriodError(form.startDate, form.endDate);
+    setFormError(periodError ?? "");
+    if (periodError) return;
+
+    setIsCreating(true);
 
     const request = {
       title: form.title.trim(),
@@ -91,6 +108,7 @@ export default function BabyLionsProjectsPage() {
       setCreateMessage(message || "과제를 생성했습니다.");
       setForm(EMPTY_FORM);
       setFiles([]);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       await loadProjects();
     } catch {
       setError("과제 생성에 실패했습니다.");
@@ -135,22 +153,26 @@ export default function BabyLionsProjectsPage() {
             >
               {PROJECT_TRACK_OPTIONS.map((track) => (
                 <option key={track} value={track}>
-                  {track === "COMMON" ? "공통(COMMON)" : track}
+                  {getProjectTrackLabel(track)}
                 </option>
               ))}
             </select>
             <input
               type="datetime-local"
               value={form.startDate}
-              onChange={(event) =>
-                setForm((prev) => ({ ...prev, startDate: event.target.value }))
-              }
+              onChange={(event) => {
+                setForm((prev) => ({ ...prev, startDate: event.target.value }));
+                setFormError("");
+              }}
               className="h-11 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
             />
             <input
               type="datetime-local"
               value={form.endDate}
-              onChange={(event) => setForm((prev) => ({ ...prev, endDate: event.target.value }))}
+              onChange={(event) => {
+                setForm((prev) => ({ ...prev, endDate: event.target.value }));
+                setFormError("");
+              }}
               className="h-11 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
             />
           </div>
@@ -166,13 +188,14 @@ export default function BabyLionsProjectsPage() {
 
           <label className="mt-3 block text-sm text-gray-3">첨부 파일</label>
           <input
+            ref={fileInputRef}
             type="file"
             multiple
             onChange={(event) => setFiles(fileListToArray(event.target.files))}
             className="mt-1 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
           />
 
-          <div className="mt-4 flex items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="submit"
               disabled={!canCreate || isCreating}
@@ -180,6 +203,11 @@ export default function BabyLionsProjectsPage() {
             >
               {isCreating ? "생성 중..." : "과제 생성"}
             </button>
+            {formError && (
+              <p role="alert" className="text-sm text-[#ff9ea8]">
+                {formError}
+              </p>
+            )}
             {createMessage && <p className="text-sm text-[#8fd3ff]">{createMessage}</p>}
           </div>
         </form>
@@ -195,7 +223,7 @@ export default function BabyLionsProjectsPage() {
               <option value="ALL">ALL</option>
               {PROJECT_TRACK_OPTIONS.map((track) => (
                 <option key={track} value={track}>
-                  {track === "COMMON" ? "COMMON" : track}
+                  {getProjectTrackLabel(track)}
                 </option>
               ))}
             </select>
@@ -236,7 +264,7 @@ export default function BabyLionsProjectsPage() {
                         </Link>
                         <p className="mt-1 line-clamp-2 text-xs text-gray-4">{project.description}</p>
                       </td>
-                      <td className="px-3 py-2">{project.track ?? "COMMON"}</td>
+                      <td className="px-3 py-2">{getProjectTrackLabel(project.track)}</td>
                       <td className="px-3 py-2 text-xs text-gray-3">
                         {formatDateTime(project.startDate)}
                         <br />

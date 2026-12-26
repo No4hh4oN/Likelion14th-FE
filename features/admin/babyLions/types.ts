@@ -8,12 +8,15 @@ export type ProjectTrack = Track | "COMMON";
 
 export type ProjectStatus = "ACTIVE" | "INACTIVE" | string;
 
+/**
+ * 과제 제출물의 검토 상태입니다. API 명세의 enum과 같은 값만 둡니다.
+ * PENDING은 제출 후 운영진 평가를 기다리는 상태입니다.
+ */
 export type SubmissionStatus =
   | "NOT_SUBMITTED"
-  | "SUBMITTED"
+  | "PENDING"
   | "APPROVED"
-  | "REJECTED"
-  | string;
+  | "REJECTED";
 
 export type AttendanceStatus =
   | "PRESENT"

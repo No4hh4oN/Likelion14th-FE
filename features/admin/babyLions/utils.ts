@@ -74,13 +74,6 @@ export function fromLocalDateTimeInputValue(value: string): string {
   return value.length === 16 ? `${value}:00` : value;
 }
 
-export function parseNumberList(value: string): number[] {
-  return value
-    .split(",")
-    .map((item) => Number(item.trim()))
-    .filter((item) => Number.isInteger(item) && item > 0);
-}
-
 export function fileListToArray(fileList: FileList | null): File[] {
   if (!fileList) return [];
   return Array.from(fileList);
