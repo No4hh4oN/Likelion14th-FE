@@ -63,6 +63,22 @@ const parseIdParam = (value: string | null): number | null => {
 };
 
 /**
+ * 없어도 결과를 보여줄 수 있는 보조 조회의 실패를 null로 바꿉니다.
+ * 로그인이 필요한 실패는 감추지 않고 다시 던져 호출자가 로그인 안내로 처리하게 합니다.
+ *
+ * @param error 보조 조회에서 발생한 예외
+ * @returns 일반 조회 실패이면 null
+ * @throws 로그인이 필요한 실패이면 원래 예외
+ */
+const toNullUnlessLoginRequired = (error: unknown): null => {
+  if (isLoginRequired(error, getAccessToken())) {
+    throw error;
+  }
+
+  return null;
+};
+
+/**
  * URL 쿼리에서 조회 대상을 읽어 결과 화면을 렌더링합니다.
  * 조회 대상이 바뀌면 key로 본문을 새로 마운트해, 이전 모집의 상태가 남지 않게 합니다.
  *
@@ -204,7 +220,7 @@ function ResultStatusContent({
           await Promise.all([
             getRecruitmentInfo(recruitmentId),
             getDashboardForResult(recruitmentId),
-            getMyProfile().catch(() => null),
+            getMyProfile().catch(toNullUnlessLoginRequired),
           ]);
 
         const resolvedStatus = resolveResultStatus({
@@ -218,7 +234,9 @@ function ResultStatusContent({
         /** 서류 합격자만 조회하는 슬롯 목록입니다. 실패(null)는 빈 목록과 구분해 재시도로 안내합니다. */
         const nextInterviewSlots =
           resolvedStatus === "DOC_PASSED"
-            ? await getInterviewSlots(recruitmentId).catch(() => null)
+            ? await getInterviewSlots(recruitmentId).catch(
+                toNullUnlessLoginRequired,
+              )
             : null;
 
         if (isStale()) {
@@ -291,9 +309,10 @@ function ResultStatusContent({
 
   /**
    * 대시보드와 슬롯 목록을 다시 조회해 최신 예약 상태를 반영합니다.
+   * 하나라도 로그인이 필요한 실패이면 결과를 반영하지 않고 로그인 안내로 전환합니다.
    *
    * @param recruitmentId 조회할 모집 ID
-   * @returns 각각의 최신 조회 결과(실패한 항목은 null), 응답이 무효화되었으면 null
+   * @returns 각각의 최신 조회 결과(실패한 항목은 null), 응답이 무효화되었거나 로그인이 필요하면 null
    */
   const refreshInterviewState = async (recruitmentId: number) => {
     const isStale = beginRequest();
@@ -303,6 +322,17 @@ function ResultStatusContent({
     ]);
 
     if (isStale()) {
+      return null;
+    }
+
+    if (
+      [dashboardResult, slotsResult].some(
+        (result) =>
+          result.status === "rejected" &&
+          isLoginRequired(result.reason, getAccessToken()),
+      )
+    ) {
+      setNeedsLogin(true);
       return null;
     }
 

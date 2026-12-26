@@ -33,6 +33,12 @@ const ANNOUNCEMENT_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
 });
 
 /**
+ * 모집 정보나 지원 상태를 조회하지 못했을 때의 안내 문구입니다.
+ */
+const LOAD_FAILED_MESSAGE =
+  "모집 정보를 불러오지 못해 기본 안내를 표시합니다.";
+
+/**
  * 결과 엔트리 페이지에 표시할 공지 메타 정보입니다.
  */
 type AnnouncementMeta = {
@@ -187,11 +193,15 @@ export default function ResultEntryPage() {
           throw new Error("NO_RECRUITMENT");
         }
 
+        /** 로그인 문제가 아닌 장애로 지원 상태를 확인하지 못했는지 여부입니다. */
+        let hasDashboardFailed = false;
         const [nextRecruitmentInfo, nextDashboard] = await Promise.all([
           getRecruitmentInfo(recruitmentId),
           isLoggedIn
             ? getDashboardForResult(recruitmentId).catch((error: unknown) => {
-                if (isMounted && isLoginRequired(error, getAccessToken())) {
+                if (!isLoginRequired(error, getAccessToken())) {
+                  hasDashboardFailed = true;
+                } else if (isMounted) {
                   setNeedsLogin(true);
                 }
                 return null;
@@ -215,6 +225,9 @@ export default function ResultEntryPage() {
               })
             : statusFromApplication,
         );
+        if (hasDashboardFailed) {
+          setLoadErrorMessage(LOAD_FAILED_MESSAGE);
+        }
       } catch (error) {
         if (!isMounted) {
           return;
@@ -228,7 +241,7 @@ export default function ResultEntryPage() {
         const message =
           error instanceof Error && error.message === "NO_RECRUITMENT"
             ? "조회 가능한 모집 정보가 없습니다."
-            : "모집 정보를 불러오지 못해 기본 안내를 표시합니다.";
+            : LOAD_FAILED_MESSAGE;
         setLoadErrorMessage(message);
       } finally {
         if (isMounted) {
@@ -245,6 +258,8 @@ export default function ResultEntryPage() {
   }, [requestedApplicationId, requestedRecruitmentId]);
 
   const announcementMeta = getAnnouncementMeta(recruitmentInfo, status);
+  /** 조회 실패로 1차·최종 중 어느 발표인지 알 수 없는지 여부입니다. 단계와 일정을 단정하지 않는 데 사용합니다. */
+  const isStageUnknown = loadErrorMessage !== "" && status === null;
   const checkHref = useMemo(() => {
     const nextSearchParams = new URLSearchParams();
 
@@ -267,7 +282,11 @@ export default function ResultEntryPage() {
           <span className="block text-white-1">멋쟁이사자처럼</span>
           <span className="block">
             <span className="text-main-3">{announcementMeta.accentTitle} </span>
-            <span className="text-white-1">{announcementMeta.plainTitle}</span>
+            {isStageUnknown ? null : (
+              <span className="text-white-1">
+                {announcementMeta.plainTitle}
+              </span>
+            )}
           </span>
         </h1>
 
@@ -283,8 +302,9 @@ export default function ResultEntryPage() {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[35%] bg-linear-to-t from-background to-transparent" />
         </div>
 
-        {/* 로그인 전에는 일정을 조회하지 못할 수 있어, 확인한 일정이 있을 때만 표시합니다. */}
-        {isLoadingEntryData || !needsLogin || recruitmentInfo ? (
+        {/* 발표 단계를 모르거나 로그인 전이라 일정을 조회하지 못했으면 표시하지 않습니다. */}
+        {isLoadingEntryData ||
+        (!isStageUnknown && (!needsLogin || recruitmentInfo)) ? (
           <p className="mt-8 text-[20px] font-medium text-white lg:text-[24px]">
             {isLoadingEntryData ? (
               <span className="inline-flex items-center gap-3 text-white/75">
