@@ -252,30 +252,3 @@ export type CalendarListResponse = {
   to: string;
   filterTrack?: CalendarTrack | string;
 };
-
-export type CalendarEventDetail = {
-  id: number;
-  userId: number;
-  title: string;
-  content: string;
-  track: CalendarTrack | string;
-  status: "ACTIVE" | "DELETED" | string;
-  startAt: string;
-  endAt: string;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type UpsertCalendarEventRequest = {
-  title: string;
-  content: string;
-  track: CalendarTrack;
-  startAt: string;
-  endAt: string;
-};
-
-export type CalendarMutationResponse = {
-  result: string;
-  eventId: number;
-  timestamp: string;
-};

@@ -445,7 +445,19 @@ export type AdminCalendarListQuery = {
   track?: AdminCalendarTrack;
 };
 
-export type CreateAdminCalendarEventRequest = {
+/** 수정 폼에 채우는 일정 상세 응답입니다. */
+export type AdminCalendarEventDetailResponse = {
+  id: number;
+  title: string;
+  content: string;
+  track: AdminCalendarTrack | string;
+  status: string;
+  startAt: string;
+  endAt: string;
+};
+
+/** 일정 생성과 수정에 함께 사용하는 요청 본문입니다. 시각은 한국 시간 `YYYY-MM-DDTHH:mm:ss` 형식입니다. */
+export type UpsertAdminCalendarEventRequest = {
   title: string;
   content: string;
   track: AdminCalendarTrack;

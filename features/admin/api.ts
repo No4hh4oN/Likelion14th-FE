@@ -35,10 +35,11 @@ import type {
   AdminNoticeDetailResponse,
   CreateAdminNoticeRequest,
   UpsertAdminNoticeResponse,
+  AdminCalendarEventDetailResponse,
   AdminCalendarListQuery,
   AdminCalendarListResponse,
-  CreateAdminCalendarEventRequest,
   AdminCalendarMutationResponse,
+  UpsertAdminCalendarEventRequest,
 } from "./type";
 
 export async function getAdminApplications(
@@ -325,24 +326,69 @@ export async function deleteAdminNoticeFile(
 
 /**
  * 운영진 일정 목록을 조회합니다.
+ *
+ * @param query 조회 기간과 트랙. 트랙을 생략하면 전체 트랙을 조회
+ * @param signal 조회 조건이 바뀌거나 화면을 떠날 때 요청을 취소하는 신호
+ * @returns 조건에 맞는 일정 목록
  */
 export async function getAdminCalendarEvents(
   query: AdminCalendarListQuery,
+  signal?: AbortSignal,
 ): Promise<AdminCalendarListResponse> {
   const response = await apiClient.get<AdminCalendarListResponse>("/calendar", {
     params: query,
+    signal,
   });
   return response.data;
 }
 
 /**
+ * 수정 폼에 채울 일정의 최신 상세를 조회합니다.
+ *
+ * @param eventId 일정 Id
+ * @param signal 수정 대상이 바뀌거나 화면을 떠날 때 요청을 취소하는 신호
+ * @returns 일정 상세
+ */
+export async function getAdminCalendarEventDetail(
+  eventId: number,
+  signal?: AbortSignal,
+): Promise<AdminCalendarEventDetailResponse> {
+  const response = await apiClient.get<AdminCalendarEventDetailResponse>(
+    `/calendar/${eventId}`,
+    { signal },
+  );
+  return response.data;
+}
+
+/**
  * 운영진이 새 일정을 생성합니다.
+ *
+ * @param payload 생성할 일정의 전체 내용
+ * @returns 생성 처리 결과
  */
 export async function createAdminCalendarEvent(
-  payload: CreateAdminCalendarEventRequest,
+  payload: UpsertAdminCalendarEventRequest,
 ): Promise<AdminCalendarMutationResponse> {
   const response = await apiClient.post<AdminCalendarMutationResponse>(
     "/calendar",
+    payload,
+  );
+  return response.data;
+}
+
+/**
+ * 운영진이 기존 일정을 수정합니다. 일부 항목만 바꿔도 전체 내용을 보내야 합니다.
+ *
+ * @param eventId 일정 Id
+ * @param payload 수정 후 일정의 전체 내용
+ * @returns 수정 처리 결과
+ */
+export async function updateAdminCalendarEvent(
+  eventId: number,
+  payload: UpsertAdminCalendarEventRequest,
+): Promise<AdminCalendarMutationResponse> {
+  const response = await apiClient.put<AdminCalendarMutationResponse>(
+    `/calendar/${eventId}`,
     payload,
   );
   return response.data;
