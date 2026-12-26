@@ -3,7 +3,7 @@
 import { getMyInfo } from "@/features/public/api";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getInterviewsListView } from "../applicantManagement";
 import {
   getAdminDocumentScoresDetail,
@@ -14,6 +14,17 @@ import {
   upsertMyAdminInterviewScore,
 } from "../api";
 import ApplicantManagementNav from "../components/ApplicantManagementNav";
+import {
+  INT32_MAX_SCORE,
+  MY_SCORE_LOAD_ERROR,
+  SCORE_DETAIL_LOAD_ERROR,
+  getScoreInputError,
+  getScoreSaveErrorMessage,
+  hasSavedScore,
+  parseScoreInput,
+  toScoreInput,
+  type MyScoreStatus,
+} from "../evaluationScores";
 import { canManageApplicantDecisions } from "../permissions";
 import type {
   AdminApplyPart,
@@ -76,6 +87,49 @@ function getTabLabel(tab: DetailTab) {
   return "점수 현황";
 }
 
+/**
+ * URL의 모집 ID를 검증합니다.
+ * 중복 값과 소수·지수 표기처럼 원문이 양의 정수가 아닌 값은 다른 모집으로 바꾸지 않고 거부합니다.
+ *
+ * @param values URL에서 읽은 모든 recruitmentId 값
+ * @returns 유효한 모집 ID 또는 사용할 수 없으면 null
+ */
+function parseRecruitmentIdQuery(values: string[]): number | null {
+  if (values.length !== 1 || !/^[1-9]\d*$/.test(values[0])) return null;
+
+  const id = Number(values[0]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/**
+ * 내 면접 평가를 조회해 입력 폼 값으로 변환합니다.
+ * 응답 형식이 잘못된 경우에도 예외를 던져 호출자가 조회 실패로 처리하게 합니다.
+ *
+ * @param applicationId 평가 대상 지원서 ID
+ * @returns 저장된 점수와 의견. 미평가 상태이면 모두 빈 값
+ */
+async function loadMyInterviewScoreForm(
+  applicationId: number,
+): Promise<{ score: string; comment: string }> {
+  const response = await getMyAdminInterviewScore(applicationId);
+  if (!hasSavedScore(response)) return { score: "", comment: "" };
+
+  return {
+    score: toScoreInput(response.score),
+    comment: response.comment ?? "",
+  };
+}
+
+/**
+ * 면접 대상자의 지원서, 내 면접 평가 입력, 운영진 전체 점수 현황을 보여주는 관리자 상세 화면입니다.
+ * 내 점수를 정상적으로 조회한 경우에만 평가를 저장할 수 있습니다.
+ *
+ * @param applicationId 조회하고 평가할 지원서 ID
+ * @param embedded 목록 화면 안에 표시하는지 여부
+ * @param onClose 목록 안의 상세 영역을 닫을 때 호출
+ * @param onDecisionUpdated 최종 예비 합격 상태가 바뀌었을 때 호출
+ * @param recruitmentId 목록에서 검증한 모집 ID. 생략한 경우에만 URL 값을 사용
+ */
 export default function InterviewCandidateDetailPage({
   applicationId,
   embedded = false,
@@ -90,40 +144,62 @@ export default function InterviewCandidateDetailPage({
     () => getInterviewsListView(searchParams.get("view")),
     [searchParams],
   );
-  const searchRecruitmentId = Number(searchParams.get("recruitmentId"));
+  /** 예비 합격 처리에 사용할 모집 ID입니다. 목록에서 거부한 값(null)을 URL 값으로 대체하지 않습니다. */
   const effectiveRecruitmentId =
-    recruitmentId ??
-    (Number.isInteger(searchRecruitmentId) && searchRecruitmentId > 0
-      ? searchRecruitmentId
-      : null);
+    recruitmentId === undefined
+      ? parseRecruitmentIdQuery(searchParams.getAll("recruitmentId"))
+      : recruitmentId;
   const canManageFinalPendingDecision = effectiveRecruitmentId !== null;
 
   const [activeTab, setActiveTab] = useState<DetailTab>("document");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  /** 입력 검증 또는 저장 요청 실패 안내입니다. */
+  const [saveError, setSaveError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [decisionMessage, setDecisionMessage] = useState("");
   const [detail, setDetail] = useState<AdminInterviewCandidateDetailResponse | null>(
     null,
   );
-  const [score, setScore] = useState(0);
+  /** 면접 점수 입력값입니다. 빈 문자열은 미입력이며 0점과 다릅니다. */
+  const [score, setScore] = useState("");
+  const [myScoreStatus, setMyScoreStatus] = useState<MyScoreStatus>("loading");
+  /** 저장을 시도한 뒤에만 잘못된 입력란을 강조합니다. */
+  const [showInputErrors, setShowInputErrors] = useState(false);
   const [comment, setComment] = useState("");
   const [interviewScoreDetail, setInterviewScoreDetail] =
     useState<AdminInterviewScoreDetailResponse | null>(null);
+  const [isScoreDetailFailed, setIsScoreDetailFailed] = useState(false);
   const [documentScoreDetail, setDocumentScoreDetail] =
     useState<AdminDocumentScoresDetailResponse | null>(null);
   const [canManageDecisions, setCanManageDecisions] = useState(false);
   const [isPendingDecisionLoading, setIsPendingDecisionLoading] = useState(false);
+  /** 지원서를 전환한 뒤 도착한 이전 지원서의 응답을 버리기 위한 조회 차수입니다. */
+  const loadSessionRef = useRef(0);
+  /** 연속 저장 시 가장 마지막 점수 현황 응답만 반영하기 위한 조회 차수입니다. */
+  const scoreDetailRequestRef = useRef(0);
   const portfolioLink =
     detail?.portfolioUrl?.trim() || detail?.portfolioLink?.trim() || "";
 
   useEffect(() => {
     let mounted = true;
+    loadSessionRef.current += 1;
+    scoreDetailRequestRef.current += 1;
 
+    /** 이전 지원서의 내용과 점수를 비운 뒤 현재 면접 대상자와 평가 정보를 조회합니다. */
     const load = async () => {
       setIsLoading(true);
+      setDetail(null);
+      setScore("");
+      setComment("");
+      setMyScoreStatus("loading");
+      setShowInputErrors(false);
+      setInterviewScoreDetail(null);
+      setIsScoreDetailFailed(false);
+      setDocumentScoreDetail(null);
       setError("");
+      setSaveError("");
       setSaveMessage("");
       setDecisionMessage("");
 
@@ -135,7 +211,7 @@ export default function InterviewCandidateDetailPage({
         const [meResult, myScoreResult, scoreDetailResult, documentScoreResult] =
           await Promise.allSettled([
             getMyInfo(),
-            getMyAdminInterviewScore(applicationId),
+            loadMyInterviewScoreForm(applicationId),
             getAdminInterviewScoreDetail(applicationId),
             getAdminDocumentScoresDetail(applicationId),
           ]);
@@ -149,17 +225,17 @@ export default function InterviewCandidateDetailPage({
         }
 
         if (myScoreResult.status === "fulfilled") {
-          setScore(myScoreResult.value.score ?? 0);
-          setComment(myScoreResult.value.comment ?? "");
+          setScore(myScoreResult.value.score);
+          setComment(myScoreResult.value.comment);
+          setMyScoreStatus("ready");
         } else {
-          setScore(0);
-          setComment("");
+          setMyScoreStatus("failed");
         }
 
         if (scoreDetailResult.status === "fulfilled") {
           setInterviewScoreDetail(scoreDetailResult.value);
         } else {
-          setInterviewScoreDetail(null);
+          setIsScoreDetailFailed(true);
         }
 
         if (documentScoreResult.status === "fulfilled") {
@@ -182,24 +258,85 @@ export default function InterviewCandidateDetailPage({
     };
   }, [applicationId]);
 
+  /** 내 점수를 조회했고 저장 중이 아닐 때만 입력과 저장을 허용합니다. */
+  const canEditScore = myScoreStatus === "ready" && !isSaving;
+  const isScoreInvalid =
+    showInputErrors && parseScoreInput(score, INT32_MAX_SCORE) === null;
+
+  /** 내 점수만 다시 조회하며, 성공해야 입력과 저장을 허용합니다. */
+  const handleRetryMyScore = async () => {
+    if (myScoreStatus !== "failed") return;
+    const session = loadSessionRef.current;
+    setMyScoreStatus("loading");
+
+    try {
+      const form = await loadMyInterviewScoreForm(applicationId);
+      if (loadSessionRef.current !== session) return;
+      setScore(form.score);
+      setComment(form.comment);
+      setMyScoreStatus("ready");
+    } catch {
+      if (loadSessionRef.current !== session) return;
+      setMyScoreStatus("failed");
+    }
+  };
+
+  /** 저장 결과가 반영된 운영진 점수 현황을 조회합니다. 실패하면 기존 현황을 유지하고 안내합니다. */
+  const refreshScoreDetail = async () => {
+    scoreDetailRequestRef.current += 1;
+    const request = scoreDetailRequestRef.current;
+
+    try {
+      const response = await getAdminInterviewScoreDetail(applicationId);
+      if (scoreDetailRequestRef.current !== request) return;
+      setInterviewScoreDetail(response);
+      setIsScoreDetailFailed(false);
+    } catch {
+      if (scoreDetailRequestRef.current !== request) return;
+      setIsScoreDetailFailed(true);
+    }
+  };
+
+  /**
+   * 면접 점수가 허용 범위의 정수일 때만 평가를 저장하고 점수 현황을 갱신합니다.
+   * 저장에 실패하면 입력한 점수와 의견을 그대로 유지합니다.
+   */
   const handleSave = async () => {
-    if (!detail || isSaving) return;
-    setIsSaving(true);
+    if (detail?.applicationId !== applicationId || !canEditScore) return;
     setSaveMessage("");
     setDecisionMessage("");
     setError("");
+    setSaveError("");
+
+    const inputError = getScoreInputError([
+      { value: score, maxScore: INT32_MAX_SCORE },
+    ]);
+    setShowInputErrors(inputError !== null);
+    if (inputError) {
+      setSaveError(inputError);
+      return;
+    }
+
+    const session = loadSessionRef.current;
+    setIsSaving(true);
 
     try {
       await upsertMyAdminInterviewScore(applicationId, {
-        score,
+        score: Number(score),
         comment: comment.trim(),
       });
-      setSaveMessage("면접 점수를 저장했습니다.");
-    } catch {
-      setError("면접 점수 저장에 실패했습니다.");
+    } catch (saveFailure) {
+      if (loadSessionRef.current === session) {
+        setSaveError(getScoreSaveErrorMessage(saveFailure));
+      }
+      return;
     } finally {
       setIsSaving(false);
     }
+
+    if (loadSessionRef.current !== session) return;
+    setSaveMessage("면접 점수를 저장했습니다.");
+    await refreshScoreDetail();
   };
 
   const handlePendingDecision = async (decision: "PASS" | "FAIL") => {
@@ -366,6 +503,11 @@ export default function InterviewCandidateDetailPage({
             </article>
 
             <div className="space-y-8">
+              {detail.answers.length === 0 && (
+                <p className="text-sm text-gray-3 print:text-black">
+                  등록된 지원서 답변이 없습니다.
+                </p>
+              )}
               {detail.answers.map((item, index) => (
                 <article key={item.questionId} className="space-y-3">
                   <h3 className="text-lg font-semibold">
@@ -427,20 +569,44 @@ export default function InterviewCandidateDetailPage({
 
           {activeTab === "score" && (
             <div className="mt-8 print:hidden">
+              {myScoreStatus !== "ready" && (
+                <div
+                  role="alert"
+                  className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-[#5d6473] bg-[#404654] px-4 py-3 text-sm text-[#ff9ea8]"
+                >
+                  <p>{MY_SCORE_LOAD_ERROR}</p>
+                  <button
+                    type="button"
+                    onClick={handleRetryMyScore}
+                    disabled={myScoreStatus === "loading"}
+                    className="rounded-md bg-[#565f70] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    다시 시도
+                  </button>
+                </div>
+              )}
               <div className="space-y-3">
                 <h3 className="text-[22px] font-semibold">면접 점수 입력</h3>
                 <div className="flex flex-wrap items-center gap-3">
-                  <label className="text-sm text-gray-3">면접 점수</label>
+                  <label htmlFor="interview-score" className="text-sm text-gray-3">
+                    면접 점수
+                  </label>
                   <input
+                    id="interview-score"
                     type="number"
                     min={0}
+                    max={INT32_MAX_SCORE}
                     step={1}
                     value={score}
+                    disabled={!canEditScore}
+                    aria-invalid={isScoreInvalid}
                     onChange={(event) => {
-                      const numeric = Number(event.target.value);
-                      setScore(Number.isFinite(numeric) ? Math.max(0, numeric) : 0);
+                      setScore(event.target.value);
+                      setSaveMessage("");
                     }}
-                    className="h-9 w-28 rounded-md border border-[#666d7d] bg-[#505767] px-3 text-sm outline-none focus:border-main-1"
+                    className={`h-9 w-28 rounded-md border bg-[#505767] px-3 text-sm outline-none focus:border-main-1 disabled:opacity-60 ${
+                      isScoreInvalid ? "border-[#ff9ea8]" : "border-[#666d7d]"
+                    }`}
                   />
                 </div>
               </div>
@@ -451,7 +617,11 @@ export default function InterviewCandidateDetailPage({
                 <h3 className="text-[22px] font-semibold">총평 코멘트</h3>
                 <textarea
                   value={comment}
-                  onChange={(event) => setComment(event.target.value)}
+                  onChange={(event) => {
+                    setComment(event.target.value);
+                    setSaveMessage("");
+                  }}
+                  disabled={!canEditScore}
                   rows={5}
                   placeholder="코멘트를 입력해 주세요."
                   className="w-full resize-none rounded-xl border border-[#62697A] bg-[#4C5262] p-4 text-sm text-white placeholder:text-gray-4 outline-none focus:border-main-1"
@@ -462,18 +632,31 @@ export default function InterviewCandidateDetailPage({
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={isSaving}
+                  disabled={!canEditScore}
                   className="rounded-lg bg-main-1 px-10 py-3 text-sm font-semibold disabled:opacity-60"
                 >
                   {isSaving ? "저장 중..." : "평가 저장"}
                 </button>
               </div>
+              {saveError && (
+                <p role="alert" className="mt-4 text-center text-sm text-[#ff9ea8]">
+                  {saveError}
+                </p>
+              )}
+              {isScoreDetailFailed && (
+                <p className="mt-4 text-center text-sm text-[#ff9ea8]">
+                  {SCORE_DETAIL_LOAD_ERROR}
+                </p>
+              )}
             </div>
           )}
 
           {activeTab === "review" && (
             <div className="mt-8 space-y-5 print:hidden">
-              {interviewScoreDetail ? (
+              {isScoreDetailFailed && (
+                <p className="text-sm text-[#ff9ea8]">{SCORE_DETAIL_LOAD_ERROR}</p>
+              )}
+              {interviewScoreDetail && (
                 <>
                   <div className="rounded-lg bg-[#404654] px-4 py-3 text-sm text-gray-2">
                     리뷰어 {interviewScoreDetail.reviewCount}명 평균:{" "}
@@ -500,14 +683,12 @@ export default function InterviewCandidateDetailPage({
                     ))
                   ) : (
                     <p className="text-sm text-gray-3">
-                      다른 평가자의 상세 점수 현황은 API 연동 시 이 영역에 표시됩니다.
+                      {interviewScoreDetail.canViewOthersScores
+                        ? "등록된 면접 평가가 없습니다."
+                        : "다른 운영진의 평가 내역을 조회할 권한이 없습니다."}
                     </p>
                   )}
                 </>
-              ) : (
-                <p className="text-sm text-gray-3">
-                  면접 점수 현황 데이터가 준비되면 이 영역에 표시됩니다.
-                </p>
               )}
 
               {canManageDecisions &&
