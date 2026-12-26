@@ -1,3 +1,4 @@
+import { safeDecodeURIComponent } from "@/lib/safeDecode";
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
 import { normalizeCommonSpaceAssetUrl } from "../url";
@@ -104,7 +105,7 @@ function isAssignmentDeadlinePassed(deadlineAt: string, now: Date) {
 }
 
 /**
- * 제출 파일 URL에서 화면용 파일명을 추출한다.
+ * 제출 파일 URL에서 화면용 파일명을 추출한다. 퍼센트 인코딩이 잘못된 파일명은 원문 그대로 반환한다.
  */
 export function getAssignmentFileNameFromUrl(fileUrl?: string) {
   if (!fileUrl) {
@@ -115,7 +116,7 @@ export function getAssignmentFileNameFromUrl(fileUrl?: string) {
   const normalizedUrl = resolvedFileUrl.split("?")[0] ?? resolvedFileUrl;
   const fileName = normalizedUrl.split("/").pop();
 
-  return fileName ? decodeURIComponent(fileName) : "제출 파일";
+  return fileName ? safeDecodeURIComponent(fileName) : "제출 파일";
 }
 
 /**
