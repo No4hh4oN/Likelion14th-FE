@@ -273,6 +273,52 @@ describe("토큰 갱신", () => {
         expect(client.requests.filter((url) => url === "/a")).toHaveLength(1)
         expect(client.getAccessToken()).toBe(otherRenewed)
     })
+
+    it("계정이 A→B→A로 바뀌어도 진행 중인 A의 갱신을 공유해 중복 갱신하지 않는다", async () => {
+        const other = createToken("other", 1)
+        /** 응답 시점을 직접 정하기 위해 모아 둔 갱신 요청입니다. */
+        const refreshes: Array<(accessToken: string) => void> = []
+        const client = await loadClient(
+            serverWithRefresh(
+                () =>
+                    new Promise((resolve) => {
+                        refreshes.push((accessToken) =>
+                            resolve({ status: 200, data: { accessToken } }),
+                        )
+                    }),
+            ),
+        )
+
+        const first = client.apiClient.get("/a")
+        await vi.waitFor(() => expect(refreshes).toHaveLength(1))
+        client.setAccessToken(other)
+        const otherError = catchError(client.apiClient.get("/b"))
+        await vi.waitFor(() => expect(refreshes).toHaveLength(2))
+        client.setAccessToken(expired)
+        const second = client.apiClient.get("/c")
+        // 두 번째 A 요청의 401 처리가 끝나 갱신을 기다리는 상태가 될 때까지 기다립니다.
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(refreshes).toHaveLength(2)
+
+        refreshes[0](renewed)
+        expect((await first).data).toBe("ok")
+        expect((await second).data).toBe("ok")
+        refreshes[1](createToken("other", 2))
+        expect((await otherError).response?.status).toBe(401)
+        expect(client.getAccessToken()).toBe(renewed)
+    })
+
+    it("다른 탭이 교체한 토큰으로 다시 보낸 요청이 또 401이면 갱신이나 재전송을 반복하지 않는다", async () => {
+        const client = await loadClient(async () => {
+            window.localStorage.setItem("accessToken", renewed)
+            return { status: 401 }
+        })
+        const error = await catchError(client.apiClient.post("/a"))
+
+        expect(error.response?.status).toBe(401)
+        expect(client.requests).toEqual(["/a", "/a"])
+        expect(client.getAccessToken()).toBe(renewed)
+    })
 })
 
 describe("세션 변경 전파", () => {
@@ -345,6 +391,7 @@ describe("보호 화면 가드", () => {
         const { default: Guard } = await loadGuard()
         const container = document.createElement("div")
         const root = createRoot(container)
+        /** 토큰을 바꾸고 가드가 변경을 반영할 때까지 기다립니다. */
         const switchTo = (token: string) => act(async () => client.setAccessToken(token))
 
         await act(async () => root.render(createElement(Guard, null, "보호 데이터")))

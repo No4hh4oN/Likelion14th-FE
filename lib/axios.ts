@@ -139,22 +139,17 @@ export async function endSession(): Promise<void> {
 
 /** 401 응답 뒤 다시 보내는 요청의 상태를 담은 요청 설정입니다. */
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
-    /** 토큰을 갱신해 다시 보낸 요청이면 true입니다. 갱신을 한 번만 시도하는 데 사용합니다. */
+    /** 갱신하거나 교체된 토큰으로 다시 보낸 요청이면 true입니다. 요청마다 한 번만 다시 보내는 데 사용합니다. */
     _retry?: boolean
     /** 원래 요청과 같은 계정임을 확인한 토큰입니다. 전송 직전에 계정이 바뀌어도 이 토큰만 사용합니다. */
     _retryToken?: string
 }
 
-/** 진행 중인 토큰 갱신입니다. */
-type PendingRefresh = {
-    /** 갱신을 시작한 토큰. 다른 토큰의 요청은 이 갱신을 공유하지 않습니다. */
-    startToken: string
-    /** 다시 보낼 때 사용할 토큰. 다시 보낼 수 없으면 null */
-    promise: Promise<string | null>
-}
-
-/** 같은 토큰으로 동시에 401을 받은 요청들이 함께 기다리는 갱신입니다. */
-let pendingRefresh: PendingRefresh | null = null
+/**
+ * 시작 토큰별로 진행 중인 갱신입니다. 값은 다시 보낼 때 사용할 토큰이며, 다시 보낼 수 없으면 null입니다.
+ * 계정이 여러 번 바뀌어도 같은 토큰의 갱신이 중복되거나 다른 토큰의 갱신과 섞이지 않게 합니다.
+ */
+const pendingRefreshes = new Map<string, Promise<string | null>>()
 
 /**
  * 요청을 보낸 뒤 저장된 토큰이 바뀌었을 때, 그 토큰으로 요청을 다시 보내도 되는지 확인합니다.
@@ -217,21 +212,20 @@ async function refreshAccessToken(startToken: string): Promise<string | null> {
  * @returns refreshAccessToken의 결과
  */
 function shareRefresh(startToken: string): Promise<string | null> {
-    if (pendingRefresh?.startToken === startToken) {
-        return pendingRefresh.promise
+    /** 같은 토큰에서 먼저 시작해 아직 끝나지 않은 갱신입니다. */
+    const pendingRefresh = pendingRefreshes.get(startToken)
+    if (pendingRefresh) {
+        return pendingRefresh
     }
 
-    /** 새로 시작한 갱신입니다. 이후 다른 계정의 갱신으로 교체됐다면 끝나도 그 갱신을 지우지 않습니다. */
-    const refresh: PendingRefresh = {
-        startToken,
-        promise: refreshAccessToken(startToken).finally(() => {
-            if (pendingRefresh === refresh) {
-                pendingRefresh = null
-            }
-        }),
-    }
-    pendingRefresh = refresh
-    return refresh.promise
+    /** 새로 시작한 갱신입니다. 끝나면 목록에서 자신만 제거합니다. */
+    const refresh = refreshAccessToken(startToken).finally(() => {
+        if (pendingRefreshes.get(startToken) === refresh) {
+            pendingRefreshes.delete(startToken)
+        }
+    })
+    pendingRefreshes.set(startToken, refresh)
+    return refresh
 }
 
 /**
@@ -290,7 +284,6 @@ apiClient.interceptors.response.use(
         let retryToken: string | null
 
         if (isCurrentToken) {
-            originalRequest._retry = true
             try {
                 retryToken = await shareRefresh(sentToken)
             } catch (refreshError) {
@@ -306,6 +299,7 @@ apiClient.interceptors.response.use(
             return Promise.reject(createUnauthorizedError(error))
         }
 
+        originalRequest._retry = true
         originalRequest._retryToken = retryToken
         return apiClient(originalRequest)
     },
