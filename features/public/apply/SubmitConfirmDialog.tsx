@@ -32,8 +32,11 @@ export default function SubmitConfirmDialog({
   onCancel,
   onConfirm,
 }: SubmitConfirmDialogProps) {
+  /** 모달 제목을 스크린 리더용 이름으로 연결하는 ID입니다. */
   const titleId = useId();
+  /** 수정 불가 안내를 스크린 리더용 설명으로 연결하는 ID입니다. */
   const descriptionId = useId();
+  /** showModal과 close를 직접 호출하기 위한 네이티브 dialog 참조입니다. 언마운트되면 null입니다. */
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   /**

@@ -16,6 +16,13 @@ describe("isValidPortfolioUrl", () => {
     "http://example.com/portfolio?id=1#top",
     "HTTPS://EXAMPLE.COM",
     "  https://example.com/포트폴리오  ",
+    "https://my-name.github.io/",
+    "https://포트폴리오.한국",
+    "https://example.com:8443/a",
+    "https://web.archive.org/web/https://example.com",
+    "https://a.b",
+    "https://203.0.113.10/portfolio",
+    "https://[2001:db8::1]/portfolio",
   ])("http(s) 주소 %j를 허용한다", (value) => {
     expect(isValidPortfolioUrl(value)).toBe(true);
   });
@@ -32,6 +39,22 @@ describe("isValidPortfolioUrl", () => {
     "https://?id=1",
     "https://exa mple.com",
     "https://example.com/a https://example.com/b",
+    "https://https://example.com",
+    "http://https://example.com",
+    "https://HTTP://example.com",
+    "https://https//example.com",
+    "https://.",
+    "https://..",
+    "https://.example.com",
+    "https://example.com.",
+    "https://example..com",
+    "https://portfolio",
+    "https://-.-",
+    "https://1",
+    "https://example.com\\foo",
+    "https:\\\\example.com",
+    "https://exam\tple.com",
+    "https://example.com/\u0000",
   ])("올바른 http(s) 주소가 아닌 값 %j를 거부한다", (value) => {
     expect(isValidPortfolioUrl(value)).toBe(false);
   });
