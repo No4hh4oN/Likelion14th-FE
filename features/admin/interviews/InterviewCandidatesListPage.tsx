@@ -1,193 +1,184 @@
 "use client";
 
-import { getMyInfo } from "@/features/public/api";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   getApplicantManagementViewMeta,
   getFixedStatusForView,
   getInterviewsListView,
+  type AdminInterviewsListView,
 } from "../applicantManagement";
 import {
   getAdminApplications,
   getAdminFinalPendingPasses,
   getAdminInterviewCandidates,
   getMyAdminInterviewScore,
-  getRecruitments,
   postAdminFinalFinalize,
 } from "../api";
-import {
-  getCurrentPendingResult,
-  getFinalizeTarget,
-  parseApplicantPage,
-  resolveRecruitment,
-  type PendingPassLoad,
-} from "../applicantFinalize";
+import { getFinalizeTarget } from "../applicantFinalize";
 import ApplicantFilters from "../components/ApplicantFilters";
 import ApplicantManagementNav from "../components/ApplicantManagementNav";
 import ApplicantPagination from "../components/ApplicantPagination";
 import ApplicantTable from "../components/ApplicantTable";
 import FinalPendingPassTable from "../components/FinalPendingPassTable";
 import InterviewCandidateTable from "../components/InterviewCandidateTable";
-import { canManageApplicantDecisions } from "../permissions";
+import { EMPTY_LIST, LIST_PAGE_SIZE, PAGE_BUTTON_LIMIT } from "../listState/listQuery";
+import {
+  useApplicantListState,
+  type ApplicantListRequest,
+} from "../listState/useApplicantListState";
+import { useEvaluationStatuses } from "../listState/useEvaluationStatuses";
 import type {
   AdminApplicationListResponse,
-  AdminApplyPart,
-  AdminEvaluationFilter,
   AdminFinalPendingPassListResponse,
+  AdminInterviewCandidateListItem,
   AdminInterviewCandidateListResponse,
-  AdminRecruitmentListItem,
 } from "../type";
 import InterviewCandidateDetailPage from "./InterviewCandidateDetailPage";
 
-const PAGE_SIZE = 12;
-const PAGE_BUTTON_LIMIT = 10;
+/** 면접 대상자, 최종 예비 합격자, 최종 합격자 응답을 하위 화면별로 구분한 조회 결과입니다. */
+type InterviewsListResult =
+  | { view: "INTERVIEW_CANDIDATES"; list: AdminInterviewCandidateListResponse }
+  | { view: "FINAL_PENDING"; list: AdminFinalPendingPassListResponse }
+  | { view: "FINAL_PASSED"; list: AdminApplicationListResponse };
 
-const EMPTY_APPLICATION_PAGE: AdminApplicationListResponse = {
-  items: [],
-  page: {
-    page: 0,
-    size: PAGE_SIZE,
-    totalElements: 0,
-    totalPages: 0,
-  },
+/** 하위 화면별 목록 조회 실패 안내입니다. */
+const LIST_ERROR_MESSAGES: Record<AdminInterviewsListView, string> = {
+  INTERVIEW_CANDIDATES: "서류 합격자 목록을 불러오지 못했습니다.",
+  FINAL_PENDING: "최종 예비 합격자 목록을 불러오지 못했습니다.",
+  FINAL_PASSED: "최종 합격자 목록을 불러오지 못했습니다.",
 };
 
-const EMPTY_CANDIDATE_PAGE: AdminInterviewCandidateListResponse = {
-  items: [],
-  page: {
-    page: 0,
-    size: PAGE_SIZE,
-    totalElements: 0,
-    totalPages: 0,
-  },
-};
-
-const EMPTY_FINAL_PENDING_PAGE: AdminFinalPendingPassListResponse = {
-  items: [],
-  page: {
-    page: 0,
-    size: PAGE_SIZE,
-    totalElements: 0,
-    totalPages: 0,
-  },
-};
-
-function parsePartParam(value: string | null) {
-  if (
-    value === "ALL" ||
-    value === "FRONTEND" ||
-    value === "BACKEND" ||
-    value === "AI_ML" ||
-    value === "PM_DESIGN"
-  ) {
-    return value;
+/**
+ * 하위 화면에 맞는 API로 면접 대상자, 최종 예비 합격자, 최종 합격자를 조회합니다.
+ *
+ * @param request 공통 목록 흐름에서 검증한 조회 조건
+ * @returns 조회한 하위 화면이 표시된 목록 응답
+ */
+async function loadInterviewsList({
+  view,
+  recruitmentId,
+  page,
+  part,
+}: ApplicantListRequest<AdminInterviewsListView>): Promise<InterviewsListResult> {
+  if (view === "INTERVIEW_CANDIDATES") {
+    return {
+      view,
+      list: await getAdminInterviewCandidates({
+        recruitmentId,
+        page,
+        size: LIST_PAGE_SIZE,
+      }),
+    };
   }
 
-  return "ALL";
+  if (view === "FINAL_PENDING") {
+    return {
+      view,
+      list: await getAdminFinalPendingPasses({
+        recruitmentId,
+        page,
+        size: LIST_PAGE_SIZE,
+      }),
+    };
+  }
+
+  return {
+    view,
+    list: await getAdminApplications({
+      recruitmentId,
+      part,
+      status: getFixedStatusForView(view),
+      page,
+      size: LIST_PAGE_SIZE,
+    }),
+  };
 }
 
-function parseEvaluationFilterParam(value: string | null): AdminEvaluationFilter {
-  if (value === "NOT_REVIEWED" || value === "REVIEWED") {
-    return value;
-  }
-
-  return "ALL";
+/**
+ * 내 면접 평가 여부를 확인합니다.
+ *
+ * @param item 현재 페이지의 면접 대상자
+ * @returns 내가 면접 평가를 저장했으면 true
+ */
+async function checkInterviewReviewed(item: AdminInterviewCandidateListItem) {
+  return (await getMyAdminInterviewScore(item.applicationId)).exists;
 }
 
 /** 면접 대상자 목록을 조회하고 조회가 끝난 모집에 한해 최종 합격을 확정합니다. */
 export default function InterviewCandidatesListPage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const activeView = useMemo(
-    () => getInterviewsListView(searchParams.get("view")),
-    [searchParams],
-  );
+  const activeView = getInterviewsListView(searchParams.get("view"));
   const viewMeta = getApplicantManagementViewMeta(activeView);
-  const [recruitments, setRecruitments] = useState<AdminRecruitmentListItem[]>([]);
-  const [isRecruitmentsLoading, setIsRecruitmentsLoading] = useState(false);
-  /** 미조회 선택값은 사용자가 변경할 당시의 모집에서만 유효합니다. */
-  const [recruitmentDraft, setRecruitmentDraft] = useState<{
-    baseId: number | null;
-    value: string;
-  } | null>(null);
-  const [part, setPart] = useState<"ALL" | AdminApplyPart>("ALL");
-  const [evaluationFilter, setEvaluationFilter] =
-    useState<AdminEvaluationFilter>("ALL");
-  /** 필터가 적용된 목록의 페이지 번호입니다. */
-  const [page, setPage] = useState(0);
-  /** 모집과 페이지를 함께 이동할 때 이전 페이지 조회를 방지합니다. */
-  const queryPage = parseApplicantPage(searchParams.get("page"));
-  /** URL과 목록이 동기화될 때까지 예비 합격자 조회와 확정을 보류합니다. */
-  const isPendingPageChanging = activeView === "FINAL_PENDING" && page !== queryPage;
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [candidateResult, setCandidateResult] =
-    useState<AdminInterviewCandidateListResponse>(EMPTY_CANDIDATE_PAGE);
-  const [applicationResult, setApplicationResult] =
-    useState<AdminApplicationListResponse>(EMPTY_APPLICATION_PAGE);
-  /** 현재 조회와 대조할 최종 예비 합격자 목록의 마지막 성공 응답입니다. */
-  const [pendingLoad, setPendingLoad] =
-    useState<PendingPassLoad<AdminFinalPendingPassListResponse> | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
-  /** 권한 조회 중에는 거절 안내를 숨기고 조회 실패와 권한 없음을 구분합니다. */
-  const [decisionPermission, setDecisionPermission] = useState<
-    "loading" | "allowed" | "denied" | "error"
-  >("loading");
-  /** 버튼이 다시 렌더링되기 전의 연속 클릭도 차단합니다. */
-  const finalizeInFlight = useRef(false);
-  const [isFinalizeLoading, setIsFinalizeLoading] = useState(false);
-  const [actionError, setActionError] = useState("");
-  const [actionMessage, setActionMessage] = useState("");
-  const [evaluationStatusMap, setEvaluationStatusMap] = useState<Record<number, boolean>>(
-    {},
-  );
-  const [isEvaluationStatusLoading, setIsEvaluationStatusLoading] = useState(false);
-  const [evaluationError, setEvaluationError] = useState("");
-
-  const selectedApplicationId = useMemo(() => {
-    const parsed = Number(searchParams.get("applicationId"));
-    if (!Number.isInteger(parsed) || parsed <= 0) return null;
-    return parsed;
-  }, [searchParams]);
-
-  /** 모집 목록에서 검증한 URL 값만 목록 및 확정 요청의 기준으로 사용합니다. */
-  const selectedRecruitment = resolveRecruitment(
-    searchParams.getAll("recruitmentId"),
-    recruitments,
-  );
-  /** 잘못된 쿼리는 명시적으로 모집을 다시 조회하기 전까지 비워 둡니다. */
-  const recruitmentId = selectedRecruitment?.recruitmentId ?? null;
-  /** 최초 진입과 이력 이동 시 이전 모집의 선택값을 한 프레임도 노출하지 않습니다. */
-  const selectedRecruitmentId =
-    recruitmentDraft?.baseId === recruitmentId
-      ? recruitmentDraft.value
-      : String(recruitmentId ?? "");
-  /** 페이지 이동과 상세 열기 중에도 미조회 선택값을 유지합니다. */
-  const isRecruitmentDirty =
-    recruitmentId !== null && selectedRecruitmentId !== String(recruitmentId);
-  /** 현재 조회에 대응하는 응답이 없으면 인원을 확정할 수 없습니다. */
-  const currentPending = getCurrentPendingResult(
-    pendingLoad,
-    recruitmentId,
-    page,
-    reloadToken,
-  );
-  /** 조회 전에는 이전 모집의 인원과 행을 표시하지 않습니다. */
-  const finalPendingResult = currentPending ?? EMPTY_FINAL_PENDING_PAGE;
-  const isInterviewEvaluating =
-    selectedRecruitment?.phaseType === "INTERVIEW_EVALUATING";
   const showPartFilter = activeView === "FINAL_PASSED";
   const showEvaluationFilter = activeView === "INTERVIEW_CANDIDATES";
-  const isEvaluationFilteringActive =
-    showEvaluationFilter && evaluationFilter !== "ALL";
-  const resolvedPart = showPartFilter && part !== "ALL" ? part : undefined;
+  const {
+    recruitments,
+    isRecruitmentsLoading,
+    hasRecruitmentsError,
+    selectedRecruitment,
+    recruitmentId,
+    selectedRecruitmentId,
+    isRecruitmentDirty,
+    part,
+    evaluationFilter,
+    selectedApplicationId,
+    result,
+    currentResult,
+    isLoading,
+    isPendingPageChanging,
+    failedView,
+    decisionPermission,
+    isFinalizeLoading,
+    actionError,
+    actionMessage,
+    selectRecruitment,
+    applyRecruitment,
+    changePart,
+    changeEvaluationFilter,
+    changePage,
+    openApplication,
+    closeApplication,
+    reload,
+    finalize,
+  } = useApplicantListState({
+    view: activeView,
+    isPendingView: activeView === "FINAL_PENDING",
+    filters: { part: showPartFilter, status: false },
+    load: loadInterviewsList,
+  });
+  /** 모집 목록 조회 실패를 지원자 목록 조회 실패보다 먼저 안내합니다. */
+  const error = hasRecruitmentsError
+    ? "모집 목록을 불러오지 못했습니다."
+    : failedView
+      ? LIST_ERROR_MESSAGES[failedView]
+      : "";
+  /** 면접 대상자 화면의 마지막 성공 응답입니다. */
+  const candidateResult: AdminInterviewCandidateListResponse =
+    result?.view === "INTERVIEW_CANDIDATES" ? result.list : EMPTY_LIST;
+  /** 최종 합격자 화면의 마지막 성공 응답입니다. */
+  const applicationResult: AdminApplicationListResponse =
+    result?.view === "FINAL_PASSED" ? result.list : EMPTY_LIST;
+  /** 현재 조회에 대응하는 응답이 없으면 인원을 확정할 수 없습니다. */
+  const currentPending =
+    currentResult?.view === "FINAL_PENDING" ? currentResult.list : undefined;
+  /** 조회 전에는 이전 모집의 인원과 행을 표시하지 않습니다. */
+  const finalPendingResult: AdminFinalPendingPassListResponse =
+    currentPending ?? EMPTY_LIST;
+  /** 내 평가 필터를 적용한 행과 평가 상태 조회 상태입니다. */
+  const evaluation = useEvaluationStatuses(
+    candidateResult.items,
+    showEvaluationFilter ? evaluationFilter : "ALL",
+    checkInterviewReviewed,
+  );
+  /** 목록과 내 평가 상태가 모두 준비될 때까지 행 표시와 페이지 이동을 보류합니다. */
+  const isTableLoading = isLoading || evaluation.isLoading;
+  const isInterviewEvaluating =
+    selectedRecruitment?.phaseType === "INTERVIEW_EVALUATING";
   /** 권한, 모집 단계, 조회 상태를 버튼과 요청 핸들러에 함께 적용합니다. */
   const finalizeTarget = getFinalizeTarget({
     recruitment: selectedRecruitment,
     selectedRecruitmentId,
-    pendingCount:
-      activeView === "FINAL_PENDING" ? currentPending?.page.totalElements : undefined,
+    pendingCount: currentPending?.page.totalElements,
     canManageDecisions: decisionPermission === "allowed",
     isEvaluating: isInterviewEvaluating,
     isBusy:
@@ -201,397 +192,27 @@ export default function InterviewCandidatesListPage() {
         : applicationResult.page;
   const currentTotalElements = currentPageInfo.totalElements;
 
-  useEffect(() => {
-    setPage(queryPage);
-    setPart(parsePartParam(searchParams.get("part")));
-    setEvaluationFilter(parseEvaluationFilterParam(searchParams.get("evaluation")));
-  }, [queryPage, searchParams]);
-
-  useEffect(() => {
-    let mounted = true;
-
-    /** 프로필에서 확정 권한을 확인하고 실패 시 재시도 방법을 안내합니다. */
-    const loadPermissions = async () => {
-      try {
-        const profile = await getMyInfo();
-        if (!mounted) return;
-        setDecisionPermission(
-          canManageApplicantDecisions(profile) ? "allowed" : "denied",
-        );
-      } catch {
-        if (!mounted) return;
-        setDecisionPermission("error");
-      }
-    };
-
-    void loadPermissions();
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    const loadRecruitments = async () => {
-      setIsRecruitmentsLoading(true);
-      try {
-        const response = await getRecruitments({ page: 0, size: 20 });
-        if (!mounted) return;
-        setRecruitments(response.items);
-      } catch {
-        if (!mounted) return;
-        setRecruitments([]);
-        setError("모집 목록을 불러오지 못했습니다.");
-      } finally {
-        if (!mounted) return;
-        setIsRecruitmentsLoading(false);
-      }
-    };
-
-    void loadRecruitments();
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    setRecruitmentDraft(null);
-    setActionError("");
-    setActionMessage("");
-  }, [recruitmentId]);
-
-  useEffect(() => {
-    if (!recruitmentId) {
-      setPendingLoad(null);
-      setIsLoading(false);
-      setApplicationResult(EMPTY_APPLICATION_PAGE);
-      setCandidateResult(EMPTY_CANDIDATE_PAGE);
-      return;
-    }
-
-    if (isPendingPageChanging) return;
-
-    let mounted = true;
-    /** 무효화된 조회 응답은 버리고 현재 모집의 성공 결과만 확정에 사용합니다. */
-    const load = async () => {
-      setPendingLoad(null);
-      setIsLoading(true);
-      setError("");
-
-      try {
-        if (activeView === "INTERVIEW_CANDIDATES") {
-          const response = await getAdminInterviewCandidates({
-            recruitmentId,
-            page,
-            size: PAGE_SIZE,
-          });
-          if (!mounted) return;
-          setCandidateResult(response);
-          setApplicationResult(EMPTY_APPLICATION_PAGE);
-          return;
-        }
-
-        if (activeView === "FINAL_PENDING") {
-          const response = await getAdminFinalPendingPasses({
-            recruitmentId,
-            page,
-            size: PAGE_SIZE,
-          });
-          if (!mounted) return;
-          setPendingLoad({ recruitmentId, page, reloadToken, result: response });
-          setCandidateResult(EMPTY_CANDIDATE_PAGE);
-          setApplicationResult(EMPTY_APPLICATION_PAGE);
-          return;
-        }
-
-        const response = await getAdminApplications({
-          recruitmentId,
-          part: resolvedPart,
-          status: getFixedStatusForView(activeView),
-          page,
-          size: PAGE_SIZE,
-        });
-        if (!mounted) return;
-        setApplicationResult(response);
-        setCandidateResult(EMPTY_CANDIDATE_PAGE);
-      } catch {
-        if (!mounted) return;
-        setError(
-          activeView === "FINAL_PENDING"
-            ? "최종 예비 합격자 목록을 불러오지 못했습니다."
-            : activeView === "FINAL_PASSED"
-              ? "최종 합격자 목록을 불러오지 못했습니다."
-              : "서류 합격자 목록을 불러오지 못했습니다.",
-        );
-        setCandidateResult(EMPTY_CANDIDATE_PAGE);
-        setApplicationResult(EMPTY_APPLICATION_PAGE);
-      } finally {
-        if (!mounted) return;
-        setIsLoading(false);
-      }
-    };
-
-    void load();
-    return () => {
-      mounted = false;
-    };
-  }, [
-    activeView,
-    isPendingPageChanging,
-    page,
-    recruitmentId,
-    reloadToken,
-    resolvedPart,
-  ]);
-
-  useEffect(() => {
-    if (
-      activeView !== "INTERVIEW_CANDIDATES" ||
-      !showEvaluationFilter ||
-      !isEvaluationFilteringActive
-    ) {
-      setIsEvaluationStatusLoading(false);
-      setEvaluationError("");
-      return;
-    }
-
-    if (candidateResult.items.length === 0) {
-      setEvaluationStatusMap({});
-      setIsEvaluationStatusLoading(false);
-      setEvaluationError("");
-      return;
-    }
-
-    let mounted = true;
-
-    const loadEvaluationStatuses = async () => {
-      setIsEvaluationStatusLoading(true);
-      setEvaluationError("");
-
-      const results = await Promise.allSettled(
-        candidateResult.items.map(async (item) => {
-          const response = await getMyAdminInterviewScore(item.applicationId);
-          return { applicationId: item.applicationId, exists: response.exists };
-        }),
-      );
-
-      if (!mounted) return;
-
-      const nextMap: Record<number, boolean> = {};
-      let hasFailure = false;
-
-      results.forEach((result, index) => {
-        const fallbackId = candidateResult.items[index]?.applicationId;
-
-        if (result.status === "fulfilled") {
-          nextMap[result.value.applicationId] = result.value.exists;
-          return;
-        }
-
-        if (typeof fallbackId === "number") {
-          nextMap[fallbackId] = false;
-        }
-        hasFailure = true;
-      });
-
-      setEvaluationStatusMap(nextMap);
-      setEvaluationError(
-        hasFailure
-          ? "일부 지원자의 내 평가 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
-          : "",
-      );
-      setIsEvaluationStatusLoading(false);
-    };
-
-    void loadEvaluationStatuses();
-    return () => {
-      mounted = false;
-    };
-  }, [
-    activeView,
-    candidateResult.items,
-    isEvaluationFilteringActive,
-    showEvaluationFilter,
-  ]);
-
-  const displayedCandidateResult = useMemo<AdminInterviewCandidateListResponse>(() => {
-    if (!isEvaluationFilteringActive) {
-      return candidateResult;
-    }
-
-    return {
-      ...candidateResult,
-      items: candidateResult.items.filter((item) => {
-        const hasReviewed = evaluationStatusMap[item.applicationId] === true;
-        return evaluationFilter === "REVIEWED" ? hasReviewed : !hasReviewed;
-      }),
-    };
-  }, [
-    candidateResult,
-    evaluationFilter,
-    evaluationStatusMap,
-    isEvaluationFilteringActive,
-  ]);
-  const hasEvaluationStatusesForCurrentItems = useMemo(() => {
-    if (!isEvaluationFilteringActive) {
-      return true;
-    }
-
-    return candidateResult.items.every((item) =>
-      Object.prototype.hasOwnProperty.call(evaluationStatusMap, item.applicationId),
-    );
-  }, [candidateResult.items, evaluationStatusMap, isEvaluationFilteringActive]);
-  const isTableLoading =
-    isLoading ||
-    isEvaluationStatusLoading ||
-    (isEvaluationFilteringActive && !hasEvaluationStatusesForCurrentItems);
-
-  const buildListHref = (next: {
-    recruitmentId?: number | null;
-    page?: number;
-    part?: "ALL" | AdminApplyPart;
-    evaluationFilter?: AdminEvaluationFilter;
-    applicationId?: number | null;
-  }) => {
-    const params = new URLSearchParams();
-    const nextRecruitmentId =
-      next.recruitmentId !== undefined ? next.recruitmentId : recruitmentId;
-    const nextPage = typeof next.page === "number" ? next.page : page;
-    const nextPart = next.part ?? part;
-    const nextEvaluationFilter = next.evaluationFilter ?? evaluationFilter;
-
-    if (activeView === "FINAL_PENDING") {
-      params.set("view", "final-pending");
-    }
-
-    if (activeView === "FINAL_PASSED") {
-      params.set("view", "final-passed");
-    }
-
-    if (nextRecruitmentId) {
-      params.set("recruitmentId", String(nextRecruitmentId));
-    }
-
-    if (nextPage > 0) {
-      params.set("page", String(nextPage));
-    }
-
-    if (showPartFilter && nextPart !== "ALL") {
-      params.set("part", nextPart);
-    }
-
-    if (nextEvaluationFilter !== "ALL") {
-      params.set("evaluation", nextEvaluationFilter);
-    }
-
-    if (typeof next.applicationId === "number") {
-      params.set("applicationId", String(next.applicationId));
-    }
-
-    const query = params.toString();
-    return `${viewMeta.path}${query ? `?${query}` : ""}`;
-  };
-
-  const updateQuery = (next: {
-    recruitmentId?: number | null;
-    page?: number;
-    part?: "ALL" | AdminApplyPart;
-    evaluationFilter?: AdminEvaluationFilter;
-    applicationId?: number | null;
-  }) => {
-    router.push(buildListHref(next), { scroll: false });
-  };
-
-  /** 선택한 모집을 URL에 적용하고 같은 모집의 재조회도 새로 요청합니다. */
-  const handleApplyRecruitmentId = () => {
-    /** 드롭다운 값도 모집 목록과 대조합니다. */
-    const recruitment = resolveRecruitment([selectedRecruitmentId], recruitments);
-    if (!recruitment || finalizeInFlight.current) return;
-
-    setError("");
-    setActionError("");
-    setActionMessage("");
-    if (recruitment.recruitmentId === recruitmentId) {
-      setPage(0);
-      setReloadToken((prev) => prev + 1);
-    }
-    updateQuery({
-      recruitmentId: recruitment.recruitmentId,
-      page: 0,
-      part,
-      evaluationFilter,
-      applicationId: null,
-    });
-  };
-
-  const handleSelectApplication = (applicationId: number) => {
-    updateQuery({
-      recruitmentId,
-      page: currentPageInfo.page,
-      part,
-      evaluationFilter,
-      applicationId,
-    });
-  };
-
-  const handleCloseViewer = () => {
-    updateQuery({
-      recruitmentId,
-      page: currentPageInfo.page,
-      part,
-      evaluationFilter,
-      applicationId: null,
-    });
-  };
+  /** 현재 목록 페이지를 주소에 남기고 선택한 지원서 상세를 엽니다. */
+  const handleSelectApplication = (applicationId: number) =>
+    openApplication(applicationId, currentPageInfo.page);
 
   /** 확인창에서 검토한 모집 ID로만 최종 합격을 일괄 확정합니다. */
-  const handleFinalizeResults = async () => {
-    if (!finalizeTarget || finalizeInFlight.current) return;
-    if (
-      !window.confirm(`${finalizeTarget.summary}\n\n최종 합격을 일괄 확정하시겠습니까?`)
-    ) {
-      return;
-    }
-
-    finalizeInFlight.current = true;
-    setIsFinalizeLoading(true);
-    setActionError("");
-    setActionMessage("");
-
-    try {
-      const response = await postAdminFinalFinalize({
-        recruitmentId: finalizeTarget.recruitmentId,
-      });
-      if (!response.ok) {
-        setActionError("최종 합격 일괄 처리에 실패했습니다.");
-        return;
-      }
-      setActionMessage(
-        `최종 합격 일괄 처리를 완료했습니다. ${response.finalizedCount}명을 확정했습니다.`,
-      );
-      setPage(0);
-      setReloadToken((prev) => prev + 1);
-      updateQuery({
-        recruitmentId,
-        page: 0,
-        part,
-        evaluationFilter,
-        applicationId: null,
-      });
-    } catch {
-      setActionError("최종 합격 일괄 처리에 실패했습니다.");
-    } finally {
-      finalizeInFlight.current = false;
-      setIsFinalizeLoading(false);
-    }
-  };
+  const handleFinalizeResults = () =>
+    finalize({
+      target: finalizeTarget,
+      question: "최종 합격을 일괄 확정하시겠습니까?",
+      request: postAdminFinalFinalize,
+      failureMessage: "최종 합격 일괄 처리에 실패했습니다.",
+      getSuccessMessage: (finalizedCount) =>
+        `최종 합격 일괄 처리를 완료했습니다. ${finalizedCount}명을 확정했습니다.`,
+    });
 
   /** 예비 합격자 페이지를 전환하는 동안에는 빈 목록 대신 로딩 상태를 표시합니다. */
   const renderTable = (compact: boolean) => {
     if (activeView === "INTERVIEW_CANDIDATES") {
       return (
         <InterviewCandidateTable
-          result={displayedCandidateResult}
+          result={{ ...candidateResult, items: evaluation.items }}
           isLoading={isTableLoading}
           hasRecruitmentId={Boolean(recruitmentId)}
           selectedApplicationId={compact ? selectedApplicationId : null}
@@ -641,33 +262,12 @@ export default function InterviewCandidatesListPage() {
         compact={compact}
         part={showPartFilter ? part : undefined}
         evaluationFilter={showEvaluationFilter ? evaluationFilter : undefined}
-        onRecruitmentChange={(value) =>
-          setRecruitmentDraft({ baseId: recruitmentId, value })
-        }
-        onPartChange={
-          showPartFilter
-            ? (nextPart) => {
-                setPart(nextPart);
-                setPage(0);
-              }
-            : undefined
-        }
+        onRecruitmentChange={selectRecruitment}
+        onPartChange={showPartFilter ? changePart : undefined}
         onEvaluationFilterChange={
-          showEvaluationFilter
-            ? (nextEvaluationFilter) => {
-                setEvaluationFilter(nextEvaluationFilter);
-                setPage(0);
-                updateQuery({
-                  recruitmentId,
-                  page: 0,
-                  part,
-                  evaluationFilter: nextEvaluationFilter,
-                  applicationId: compact ? selectedApplicationId : null,
-                });
-              }
-            : undefined
+          showEvaluationFilter ? changeEvaluationFilter : undefined
         }
-        onApply={handleApplyRecruitmentId}
+        onApply={applyRecruitment}
       />
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -731,7 +331,11 @@ export default function InterviewCandidatesListPage() {
           내 평가 상태 필터는 현재 불러온 페이지 기준으로 적용됩니다.
         </p>
       )}
-      {evaluationError && <p className="mt-2 text-sm text-[#ff9ea8]">{evaluationError}</p>}
+      {evaluation.hasFailure && (
+        <p className="mt-2 text-sm text-[#ff9ea8]">
+          일부 지원자의 내 평가 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.
+        </p>
+      )}
       {actionError && <p className="mt-3 text-sm text-[#ff9ea8]">{actionError}</p>}
       {actionMessage && <p className="mt-3 text-sm text-[#8fd3ff]">{actionMessage}</p>}
       {!recruitmentId && recruitments.length === 0 && !error && (
@@ -746,16 +350,7 @@ export default function InterviewCandidatesListPage() {
         isLoading={isTableLoading}
         disabled={!recruitmentId || isFinalizeLoading}
         pageButtonLimit={PAGE_BUTTON_LIMIT}
-        onChangePage={(nextPage) => {
-          setPage(nextPage);
-          updateQuery({
-            recruitmentId,
-            page: nextPage,
-            part,
-            evaluationFilter,
-            applicationId: compact ? selectedApplicationId : null,
-          });
-        }}
+        onChangePage={changePage}
       />
     </div>
   );
@@ -795,8 +390,8 @@ export default function InterviewCandidatesListPage() {
               <InterviewCandidateDetailPage
                 applicationId={selectedApplicationId}
                 embedded
-                onClose={handleCloseViewer}
-                onDecisionUpdated={() => setReloadToken((prev) => prev + 1)}
+                onClose={() => closeApplication(currentPageInfo.page)}
+                onDecisionUpdated={reload}
                 recruitmentId={recruitmentId}
               />
             </div>
