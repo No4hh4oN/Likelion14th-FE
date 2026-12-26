@@ -38,6 +38,9 @@ function formatDateTime(value: string): string {
   }).format(date);
 }
 
+/**
+ * 관리자가 공지와 세션자료를 첨부파일과 함께 작성하고, 조건별 목록을 조회하는 화면입니다.
+ */
 export default function NoticeManagePage() {
   /**
    * 생성 폼 파일 입력 DOM 참조다.
@@ -114,11 +117,18 @@ export default function NoticeManagePage() {
   }, []);
 
   /**
-   * 선택한 첨부파일 하나를 생성 폼에서 제거한다.
+   * 선택한 첨부파일 하나를 생성 폼과 파일 입력에서 함께 제거한다.
+   * 파일 입력에 남겨 두면 같은 파일을 다시 선택해도 change 이벤트가 발생하지 않는다.
+   *
+   * @param fileIndex 제거할 파일의 목록 순서
    */
-  const handleRemoveCreateFile = useCallback((fileIndex: number) => {
-    setCreateFiles((prev) => prev.filter((_, index) => index !== fileIndex));
-  }, []);
+  const handleRemoveCreateFile = (fileIndex: number) => {
+    const remainingFiles = createFiles.filter((_, index) => index !== fileIndex);
+    if (createFileInputRef.current) {
+      syncFileInput(createFileInputRef.current, remainingFiles);
+    }
+    setCreateFiles(remainingFiles);
+  };
 
   /**
    * 공지를 생성한 뒤 첨부파일을 업로드합니다.

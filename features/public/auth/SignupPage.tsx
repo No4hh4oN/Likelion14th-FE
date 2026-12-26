@@ -116,6 +116,10 @@ function getSignupErrorMessage(error: unknown): string {
   return getUploadErrorMessage(error, SIGNUP_FAILURE_MESSAGE);
 }
 
+/**
+ * 중복 확인과 이메일 인증을 마친 사용자의 회원가입을 처리하는 화면입니다.
+ * 프로필 이미지를 선택했으면 먼저 업로드한 뒤 가입을 요청합니다.
+ */
 export default function SignupPageFeature() {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(INITIAL_FORM);

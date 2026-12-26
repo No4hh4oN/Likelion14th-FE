@@ -60,6 +60,12 @@ function getApiErrorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
+/**
+ * 로그인한 사용자가 프로필 사진, 이메일, 전화번호, 비밀번호를 수정하거나 탈퇴하는 영역입니다.
+ *
+ * @param user 화면에 표시할 현재 사용자
+ * @param onBack 마이페이지로 돌아갈 때 실행할 함수
+ */
 export default function EditSection({ user, onBack }: EditSectionProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);

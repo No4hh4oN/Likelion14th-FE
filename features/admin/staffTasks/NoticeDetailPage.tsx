@@ -40,6 +40,11 @@ function formatDateTime(value: string): string {
   }).format(date);
 }
 
+/**
+ * 관리자가 공지 내용과 첨부파일을 수정하고, 공지를 삭제하거나 복구하는 화면입니다.
+ *
+ * @param noticeId 조회하고 수정할 공지 ID
+ */
 export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
