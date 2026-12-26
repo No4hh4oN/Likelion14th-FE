@@ -66,7 +66,7 @@ function getCommonSpaceMaterialCreatedTime(createdAt: string) {
 
 /**
  * 세션 자료 목록에서 작성 시각이 최신인 자료만 추린다.
- * 상세 조회 전에 호출해 화면에 표시하지 않을 자료의 상세 요청을 막는다.
+ * 서버 응답 순서와 관계없이 일부만 미리 보여주는 화면에서 최신 자료를 고르는 데 사용한다.
  *
  * @param items 목록 API에서 받은 세션 자료
  * @param limit 화면에 표시할 최대 자료 수

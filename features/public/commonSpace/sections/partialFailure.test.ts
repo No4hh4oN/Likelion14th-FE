@@ -22,9 +22,11 @@ type RequestConfig = {
   params?: { category?: string; part?: string; track?: string };
 };
 
-/** 화면에 그대로 노출돼야 하는 영역별 확정 오류 문구입니다. */
+/** 고정 공지와 전체 공지가 함께 사용하는 확정 오류 문구입니다. */
 const NOTICE_ERROR = "공지사항을 불러오지 못했습니다.";
+/** 세션 자료 영역의 확정 오류 문구입니다. */
 const MATERIAL_ERROR = "세션 자료를 불러오지 못했습니다.";
+/** 과제 영역의 확정 오류 문구입니다. */
 const ASSIGNMENT_ERROR = "과제 목록을 불러오지 못했습니다.";
 
 /** 요청 종류별 응답입니다. 테스트마다 필요한 항목만 바꿔 특정 영역의 실패를 재현합니다. */
@@ -160,22 +162,38 @@ afterEach(async () => {
 });
 
 describe("공통공간 홈", () => {
-  it("최신 자료 4건만 표시하고 그 4건의 상세만 요청한다", async () => {
+  it("최신 자료 4건을 상세 요청 없이 표시한다", async () => {
     await renderHome();
 
     const titles = [...container.querySelectorAll("img")].map((image) => image.alt);
     expect(titles).toEqual([20, 19, 18, 17].map((id) => `자료${id}번 썸네일`));
-    expect(detailRequestIds()).toEqual([20, 19, 18, 17]);
+    expect(detailRequestIds()).toEqual([]);
   });
 
-  it("자료 1건의 상세가 실패해도 4건의 카드를 모두 유지한다", async () => {
-    const respond = handlers.detail;
-    handlers.detail = (id) => (id === 19 ? fail() : respond(id));
+  it("고정 공지만 있으면 전체 공지 영역에 빈 상태를 안내한다", async () => {
+    handlers.notices = () => list([summary(50, "고정 공지", true)]);
     await renderHome();
 
-    expect(container.querySelectorAll("img")).toHaveLength(4);
-    expect(text()).toContain("자료19번");
+    expect(text().split("고정 공지")).toHaveLength(2);
+    expect(text()).toContain("등록된 공통 공간 공지가 없습니다.");
     expect(retryButtons()).toHaveLength(0);
+  });
+
+  it("전체 공지가 로딩 중이어도 고정 공지 오류를 표시하고, 전체 공지도 실패하면 한 번만 안내한다", async () => {
+    const pendingNotices = deferred();
+    handlers.pinned = fail;
+    handlers.notices = () => pendingNotices.promise;
+    await renderHome();
+
+    expect(text()).toContain("전체 공지를 불러오는 중입니다.");
+    expect(text().split(NOTICE_ERROR)).toHaveLength(2);
+    expect(retryButtons()).toHaveLength(1);
+
+    await act(async () => pendingNotices.reject(new Error("500")));
+    await flush();
+    expect(text()).not.toContain("전체 공지를 불러오는 중입니다.");
+    expect(text().split(NOTICE_ERROR)).toHaveLength(2);
+    expect(retryButtons()).toHaveLength(1);
   });
 
   it.each([
@@ -317,6 +335,7 @@ describe("세션 자료 목록", () => {
     await act(async () => root.render(createElement(MaterialSection, { partId: "all" })));
     await flush();
 
+    expect(detailRequestIds()).toEqual([4, 3, 2, 1]);
     [4, 3, 2, 1].forEach((id) => expect(text()).toContain(`자료${id}번`));
     [4, 2, 1].forEach((id) => expect(text()).toContain(`본문${id}`));
     expect(text()).not.toContain("본문3");

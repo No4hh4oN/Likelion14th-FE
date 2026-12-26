@@ -33,7 +33,6 @@ import {
 import {
   commonSpaceMaterialApiDataSource,
   getLatestCommonSpaceMaterialItems,
-  hydrateCommonSpaceMaterialSummaries,
 } from "../materials/source";
 import {
   COMMON_SPACE_NOTICE_EMPTY_TITLE_BY_PART,
@@ -76,6 +75,9 @@ type HomeArea<TItem> = {
   retry: () => void;
 };
 
+/**
+ * 홈 영역의 로딩·빈 상태·오류 안내에 필요한 값이다.
+ */
 type HomeAreaMessageProps = {
   /** 영역 안에 표시할 상태 문구 */
   message: string;
@@ -170,7 +172,7 @@ async function loadHomeNoticeItems(partId: CommonSpacePartId) {
 
 /**
  * 현재 파트의 최신 세션 자료 프리뷰를 조회한다.
- * 표시할 자료를 먼저 추린 뒤 그 자료의 상세만 요청한다.
+ * 홈 카드는 목록 응답의 제목과 썸네일만 사용하므로 상세는 요청하지 않는다.
  */
 async function loadHomeMaterialItems(partId: CommonSpacePartId) {
   const response = await commonSpaceMaterialDataSource.getList({
@@ -179,12 +181,9 @@ async function loadHomeMaterialItems(partId: CommonSpacePartId) {
     size: 100,
   });
 
-  return hydrateCommonSpaceMaterialSummaries(
-    commonSpaceMaterialDataSource,
-    getLatestCommonSpaceMaterialItems(
-      response.items,
-      HOME_MATERIAL_PREVIEW_LIMIT,
-    ),
+  return getLatestCommonSpaceMaterialItems(
+    response.items,
+    HOME_MATERIAL_PREVIEW_LIMIT,
   );
 }
 
@@ -341,8 +340,7 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
    */
   const shouldShowPinnedNoticeError =
     pinnedNoticeArea.state.status === "error" &&
-    (noticeArea.state.status === "ready" ||
-      noticeArea.state.status === "empty");
+    noticeArea.state.status !== "error";
 
   /**
    * 전체 공지를 다시 조회한다.
@@ -503,7 +501,7 @@ function HomeSectionContent({ partId }: HomeSectionProps) {
                 message={HOME_NOTICE_ERROR_MESSAGE}
                 onRetry={handleNoticeRetry}
               />
-            ) : noticeArea.state.status === "empty" ? (
+            ) : noticeItems.length === 0 ? (
               <HomeAreaMessage
                 message={COMMON_SPACE_NOTICE_EMPTY_TITLE_BY_PART[partId]}
               />
