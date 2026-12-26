@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatKst } from "@/lib/dateTime";
 import {
   DEFAULT_UPLOAD_RULE,
@@ -18,6 +18,7 @@ import {
   uploadAdminNoticeFiles,
 } from "../api";
 import { normalizeAssetUrl } from "@/lib/assetUrl";
+import { useKeyedState } from "../listState/useKeyedState";
 import StaffTasksShell from "./StaffTasksShell";
 
 type NoticeDetailPageProps = {
@@ -43,9 +44,11 @@ function formatDateTime(value: string): string {
  * @param noticeId 조회하고 수정할 공지 ID
  */
 export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
-  const [isLoading, setIsLoading] = useState(false);
+  /** 공지를 조회하는 중인지 여부입니다. 화면에 들어오면 바로 조회하므로 조회 중으로 시작합니다. */
+  const [isLoading, setIsLoading] = useKeyedState(noticeId, () => true);
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState("");
+  /** 조회, 수정, 삭제, 복구, 첨부 처리에 실패했을 때의 안내입니다. */
+  const [error, setError] = useKeyedState(noticeId, () => "");
   const [message, setMessage] = useState("");
 
   const [title, setTitle] = useState("");
@@ -63,31 +66,51 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
   const [newFiles, setNewFiles] = useState<File[]>([]);
   /** 첨부할 수 없어 제외한 파일의 안내입니다. 파일 입력 아래에 표시합니다. */
   const [fileError, setFileError] = useState("");
+  /** 마지막 조회의 순번입니다. 조건이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다. */
+  const requestSequenceRef = useRef(0);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
-    try {
-      const response = await getAdminNoticeDetail(noticeId);
-      setTitle(response.notice.title);
-      setContent(response.notice.content);
-      setCategory((response.notice.category as NoticeCategory) ?? "NOTICE");
-      setPart((response.notice.noticePart as NoticePart) ?? "FRONTEND");
-      setIsPinned(response.notice.pinned);
-      setStatus(response.notice.status);
-      setCreatedAt(response.notice.createdAt);
-      setUpdatedAt(response.notice.updatedAt);
-      setFiles(response.files);
-    } catch {
-      setError("공지사항 상세를 불러오지 못했습니다.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [noticeId]);
+  /** 공지를 조회해 수정 폼과 첨부 목록에 반영합니다. 조회 중 표시는 호출자가 먼저 켜야 합니다. */
+  const fetchNotice = useCallback(() => {
+    /** 이번 조회의 순번입니다. */
+    const requestSequence = ++requestSequenceRef.current;
+    /** 더 새로운 조회가 없고 화면이 유지되어 이 응답을 반영해도 되는지 확인합니다. */
+    const isLatest = () => requestSequence === requestSequenceRef.current;
+
+    return getAdminNoticeDetail(noticeId)
+      .then((response) => {
+        if (!isLatest()) return;
+        setTitle(response.notice.title);
+        setContent(response.notice.content);
+        setCategory((response.notice.category as NoticeCategory) ?? "NOTICE");
+        setPart((response.notice.noticePart as NoticePart) ?? "FRONTEND");
+        setIsPinned(response.notice.pinned);
+        setStatus(response.notice.status);
+        setCreatedAt(response.notice.createdAt);
+        setUpdatedAt(response.notice.updatedAt);
+        setFiles(response.files);
+      })
+      .catch(() => {
+        if (!isLatest()) return;
+        setError("공지사항 상세를 불러오지 못했습니다.");
+      })
+      .finally(() => {
+        if (isLatest()) setIsLoading(false);
+      });
+  }, [noticeId, setError, setIsLoading]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void fetchNotice();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [fetchNotice]);
+
+  /** 이전 오류를 지우고 공지를 다시 조회합니다. */
+  const load = async () => {
+    setIsLoading(true);
+    setError("");
+    await fetchNotice();
+  };
 
   const canSave = useMemo(
     () => title.trim().length > 0 && content.trim().length > 0,

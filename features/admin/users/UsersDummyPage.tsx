@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DEPARTMENTS } from "@/lib/departments";
 import { getAdminUserDetail, getAdminUsers } from "../api";
+import { useKeyedState } from "../listState/useKeyedState";
 import type { AdminUserDetail, AdminUserListItem } from "../type";
 
 /**
@@ -145,9 +146,11 @@ export default function UsersDummyPage() {
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
 
-  const [selectedLoginId, setSelectedLoginId] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
+  /** 상세를 표시할 사용자입니다. 주소의 loginId만 기준으로 삼으며, 없으면 상세 영역을 닫습니다. */
+  const selectedLoginId = searchParams.get("loginId") || null;
+  /** 선택한 사용자의 상세 조회 실패 안내입니다. 다른 사용자를 선택하거나 상세를 닫으면 지웁니다. */
+  const [detailError, setDetailError] = useKeyedState(selectedLoginId, () => "");
+  /** 한 번 조회한 사용자 상세입니다. 같은 사용자를 다시 열 때 재사용합니다. */
   const [detailCache, setDetailCache] = useState<Record<string, AdminUserDetail>>({});
 
   useEffect(() => {
@@ -177,23 +180,12 @@ export default function UsersDummyPage() {
   }, []);
 
   useEffect(() => {
-    const loginIdFromQuery = searchParams.get("loginId");
-    if (!loginIdFromQuery) {
-      setSelectedLoginId(null);
-      setDetailError("");
-      return;
-    }
-    setSelectedLoginId(loginIdFromQuery);
-  }, [searchParams]);
-
-  useEffect(() => {
     if (!selectedLoginId) return;
     if (detailCache[selectedLoginId]) return;
 
     let mounted = true;
+    /** 선택한 사용자의 상세를 조회해 보관합니다. 다른 사용자를 선택한 뒤 도착한 응답은 버립니다. */
     const loadDetail = async () => {
-      setDetailLoading(true);
-      setDetailError("");
       try {
         const response = await getAdminUserDetail(selectedLoginId);
         if (!mounted) return;
@@ -204,9 +196,6 @@ export default function UsersDummyPage() {
       } catch {
         if (!mounted) return;
         setDetailError("유저 상세 정보를 불러오지 못했습니다.");
-      } finally {
-        if (!mounted) return;
-        setDetailLoading(false);
       }
     };
 
@@ -214,7 +203,7 @@ export default function UsersDummyPage() {
     return () => {
       mounted = false;
     };
-  }, [selectedLoginId, detailCache]);
+  }, [selectedLoginId, detailCache, setDetailError]);
 
   const safeCount = useMemo(() => {
     if (totalCount > 0) return totalCount;
@@ -274,7 +263,10 @@ export default function UsersDummyPage() {
    */
   const filteredCount = filteredUsers.length;
 
+  /** 선택한 사용자의 상세입니다. 아직 받지 못했으면 비어 있습니다. */
   const selectedDetail = selectedLoginId ? detailCache[selectedLoginId] : null;
+  /** 선택한 사용자의 상세를 기다리는 중인지 여부입니다. 결과나 오류를 받으면 끝납니다. */
+  const detailLoading = selectedLoginId !== null && !selectedDetail && !detailError;
 
   /**
    * 목록 관련 쿼리스트링을 갱신한다.

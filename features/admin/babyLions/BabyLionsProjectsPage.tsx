@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useKeyedState } from "../listState/useKeyedState";
 import BabyLionsShell from "./BabyLionsShell";
 import {
   DEFAULT_UPLOAD_RULE,
@@ -49,8 +50,12 @@ const EMPTY_FORM: ProjectFormState = {
 export default function BabyLionsProjectsPage() {
   const [trackFilter, setTrackFilter] = useState<"ALL" | ProjectTrack>("ALL");
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  /** 과제 목록을 조회하는 중인지 여부입니다. 진입하거나 필터를 바꾸면 바로 조회하므로 조회 중으로 시작합니다. */
+  const [isLoading, setIsLoading] = useKeyedState(trackFilter, () => true);
+  /** 목록 조회나 과제 생성에 실패했을 때의 안내입니다. 필터를 바꾸면 지웁니다. */
+  const [error, setError] = useKeyedState(trackFilter, () => "");
+  /** 마지막 조회의 순번입니다. 조건이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다. */
+  const requestSequenceRef = useRef(0);
 
   const [form, setForm] = useState<ProjectFormState>(EMPTY_FORM);
   const [files, setFiles] = useState<File[]>([]);
@@ -63,23 +68,41 @@ export default function BabyLionsProjectsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [createMessage, setCreateMessage] = useState("");
 
-  const loadProjects = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
-    try {
-      const response = await getProjects(trackFilter === "ALL" ? undefined : trackFilter);
-      setProjects(response);
-    } catch {
-      setError("과제 목록을 불러오지 못했습니다.");
-      setProjects([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [trackFilter]);
+  /** 현재 필터로 과제 목록을 조회해 화면에 반영합니다. 조회 중 표시는 호출자가 먼저 켜야 합니다. */
+  const fetchProjects = useCallback(() => {
+    /** 이번 조회의 순번입니다. */
+    const requestSequence = ++requestSequenceRef.current;
+    /** 더 새로운 조회가 없고 화면이 유지되어 이 응답을 반영해도 되는지 확인합니다. */
+    const isLatest = () => requestSequence === requestSequenceRef.current;
+
+    return getProjects(trackFilter === "ALL" ? undefined : trackFilter)
+      .then((response) => {
+        if (!isLatest()) return;
+        setProjects(response);
+      })
+      .catch(() => {
+        if (!isLatest()) return;
+        setError("과제 목록을 불러오지 못했습니다.");
+        setProjects([]);
+      })
+      .finally(() => {
+        if (isLatest()) setIsLoading(false);
+      });
+  }, [setError, setIsLoading, trackFilter]);
 
   useEffect(() => {
-    void loadProjects();
-  }, [loadProjects]);
+    void fetchProjects();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [fetchProjects]);
+
+  /** 이전 안내를 지우고 과제 목록을 다시 조회합니다. */
+  const loadProjects = async () => {
+    setIsLoading(true);
+    setError("");
+    await fetchProjects();
+  };
 
   const canCreate = useMemo(() => {
     return (

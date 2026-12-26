@@ -1,8 +1,9 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { safeDecodeURIComponent } from "@/lib/safeDecode";
+import { useKeyedState } from "../listState/useKeyedState";
 import BabyLionsShell from "./BabyLionsShell";
 import { evaluateSubmission, getSubmissionDetail } from "./api";
 import { getRejectReasonError, getSubmissionStatusLabel } from "./projectForm";
@@ -56,32 +57,54 @@ export default function BabyLionsSubmissionDetailPage({
   const [detail, setDetail] = useState<SubmissionDetail | null>(null);
   const [approved, setApproved] = useState(true);
   const [feedbackText, setFeedbackText] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  /** 제출물을 조회하는 중인지 여부입니다. 화면에 들어오면 바로 조회하므로 조회 중으로 시작합니다. */
+  const [isLoading, setIsLoading] = useKeyedState(submissionId, () => true);
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState("");
+  /** 조회나 평가 저장에 실패했을 때의 안내입니다. */
+  const [error, setError] = useKeyedState(submissionId, () => "");
   /** 평가 요청 전에 발견한 입력 오류입니다. API 오류와 구분해 저장 버튼 옆에 표시합니다. */
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
+  /** 마지막 조회의 순번입니다. 조건이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다. */
+  const requestSequenceRef = useRef(0);
 
-  const load = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
-    try {
-      const response = await getSubmissionDetail(submissionId);
-      setDetail(response);
-      setApproved(response.status !== "REJECTED");
-      setFeedbackText(response.feedback ?? "");
-    } catch {
-      setError("제출물 상세를 불러오지 못했습니다.");
-      setDetail(null);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [submissionId]);
+  /** 제출물을 조회해 상세와 평가 폼에 반영합니다. 조회 중 표시는 호출자가 먼저 켜야 합니다. */
+  const fetchDetail = useCallback(() => {
+    /** 이번 조회의 순번입니다. */
+    const requestSequence = ++requestSequenceRef.current;
+    /** 더 새로운 조회가 없고 화면이 유지되어 이 응답을 반영해도 되는지 확인합니다. */
+    const isLatest = () => requestSequence === requestSequenceRef.current;
+
+    return getSubmissionDetail(submissionId)
+      .then((response) => {
+        if (!isLatest()) return;
+        setDetail(response);
+        setApproved(response.status !== "REJECTED");
+        setFeedbackText(response.feedback ?? "");
+      })
+      .catch(() => {
+        if (!isLatest()) return;
+        setError("제출물 상세를 불러오지 못했습니다.");
+        setDetail(null);
+      })
+      .finally(() => {
+        if (isLatest()) setIsLoading(false);
+      });
+  }, [setError, setIsLoading, submissionId]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void fetchDetail();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [fetchDetail]);
+
+  /** 이전 오류를 지우고 제출물을 다시 조회합니다. */
+  const load = async () => {
+    setIsLoading(true);
+    setError("");
+    await fetchDetail();
+  };
 
   /**
    * 승인 또는 반려 평가를 저장합니다.

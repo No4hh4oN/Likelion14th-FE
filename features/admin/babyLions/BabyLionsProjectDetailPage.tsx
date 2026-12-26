@@ -2,13 +2,14 @@
 
 import { isAxiosError } from "axios";
 import Link from "next/link";
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_UPLOAD_RULE,
   getUploadErrorMessage,
   syncFileInput,
   validateUploadFiles,
 } from "@/lib/uploadValidation";
+import { useKeyedState } from "../listState/useKeyedState";
 import BabyLionsShell from "./BabyLionsShell";
 import {
   deleteProject,
@@ -105,6 +106,72 @@ const EMPTY_EDIT_FORM: EditFormState = {
   deleteFileIds: [],
 };
 
+/** 과제 상세 화면에 한 번에 반영하는 조회 결과입니다. */
+type ProjectDetailResult = {
+  /** 조회한 과제. 실패하면 null입니다. */
+  detail: ProjectDetail | null;
+  /** 서버 값으로 다시 채울 수정 폼. 상세 조회에 실패하면 작성 중인 값을 유지하도록 null입니다. */
+  editForm: EditFormState | null;
+  statusBoard: ProjectStatusItem[];
+  /** 제출 현황만 실패했을 때의 안내 문구 */
+  statusBoardError: string;
+  /** 과제 상세를 불러오지 못했을 때의 안내 문구 */
+  error: string;
+};
+
+/**
+ * 과제 상세와 제출 현황을 함께 조회합니다. 현황만 실패하면 과제는 수정할 수 있도록 상세를 그대로 반환합니다.
+ *
+ * @param projectId 조회할 과제 ID
+ * @returns 화면에 반영할 결과. 조회에 실패해도 예외를 던지지 않고 안내 문구를 담아 반환합니다.
+ */
+async function fetchProjectDetailResult(projectId: number): Promise<ProjectDetailResult> {
+  const [detailResult, statusResult] = await Promise.allSettled([
+    getProjectDetail(projectId),
+    getProjectStatus(projectId),
+  ]);
+
+  try {
+    if (detailResult.status === "rejected") throw detailResult.reason;
+
+    const detail = detailResult.value;
+    /** 제출 현황만 실패했을 때의 안내입니다. 서버 문구가 있으면 덧붙입니다. */
+    let statusBoardError = "";
+    if (statusResult.status === "rejected") {
+      const statusFallbackMessage =
+        "제출 현황판을 불러오지 못했습니다. 과제 수정은 가능합니다.";
+      const statusApiMessage = getApiErrorMessage(statusResult.reason, statusFallbackMessage);
+      statusBoardError =
+        statusApiMessage === statusFallbackMessage
+          ? statusFallbackMessage
+          : `${statusFallbackMessage} (${statusApiMessage})`;
+    }
+
+    return {
+      detail,
+      editForm: {
+        title: detail.title,
+        description: detail.description,
+        track: detail.track ?? "COMMON",
+        startDate: toLocalDateTimeInputValue(detail.startDate),
+        endDate: toLocalDateTimeInputValue(detail.endDate),
+        deleteFileIds: [],
+      },
+      statusBoard: statusResult.status === "fulfilled" ? statusResult.value : [],
+      statusBoardError,
+      error: "",
+    };
+  } catch (loadError) {
+    return {
+      detail: null,
+      editForm: null,
+      statusBoard: [],
+      statusBoardError: "",
+      error: getApiErrorMessage(loadError, "과제 상세 정보를 불러오지 못했습니다."),
+    };
+  }
+}
+
 /**
  * 관리자가 과제 내용과 첨부파일을 수정하고 제출 현황을 확인하는 화면입니다.
  *
@@ -115,9 +182,14 @@ export default function BabyLionsProjectDetailPage({
 }: BabyLionsProjectDetailPageProps) {
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [statusBoard, setStatusBoard] = useState<ProjectStatusItem[]>([]);
-  const [statusBoardError, setStatusBoardError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  /** 제출 현황만 불러오지 못했을 때의 안내입니다. */
+  const [statusBoardError, setStatusBoardError] = useKeyedState(projectId, () => "");
+  /** 과제 상세를 조회하는 중인지 여부입니다. 화면에 들어오면 바로 조회하므로 조회 중으로 시작합니다. */
+  const [isLoading, setIsLoading] = useKeyedState(projectId, () => true);
+  /** 조회, 저장, 삭제에 실패했을 때의 안내입니다. */
+  const [error, setError] = useKeyedState(projectId, () => "");
+  /** 마지막 조회의 순번입니다. 조건이 바뀌거나 화면을 떠난 뒤 도착한 응답을 버리는 데 사용합니다. */
+  const requestSequenceRef = useRef(0);
 
   const [editForm, setEditForm] = useState<EditFormState>(EMPTY_EDIT_FORM);
   const [editFiles, setEditFiles] = useState<File[]>([]);
@@ -129,79 +201,41 @@ export default function BabyLionsProjectDetailPage({
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
 
-  /**
-   * 과제 상세와 제출 현황을 다시 조회합니다.
-   * 조회에 성공하면 수정 폼, 삭제 선택, 추가 첨부파일을 서버 값 기준으로 초기화합니다.
-   */
-  const loadDetail = useCallback(async () => {
+  /** 과제 상세와 제출 현황을 조회해 화면에 반영합니다. 조회 중 표시는 호출자가 먼저 켜야 합니다. */
+  const fetchDetail = useCallback(() => {
+    /** 이번 조회의 순번입니다. */
+    const requestSequence = ++requestSequenceRef.current;
+    return fetchProjectDetailResult(projectId).then((result) => {
+      if (requestSequence !== requestSequenceRef.current) return;
+
+      setDetail(result.detail);
+      setStatusBoard(result.statusBoard);
+      setStatusBoardError(result.statusBoardError);
+      setError(result.error);
+      if (result.editForm) {
+        setEditForm(result.editForm);
+        setEditFiles([]);
+        setFileError("");
+        setFormError("");
+      }
+      setIsLoading(false);
+    });
+  }, [projectId, setError, setIsLoading, setStatusBoardError]);
+
+  useEffect(() => {
+    void fetchDetail();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [fetchDetail]);
+
+  /** 이전 안내를 지우고 과제 상세와 제출 현황을 다시 조회합니다. */
+  const loadDetail = async () => {
     setIsLoading(true);
     setError("");
     setStatusBoardError("");
-
-    try {
-      const [detailResult, statusResult] = await Promise.allSettled([
-        getProjectDetail(projectId),
-        getProjectStatus(projectId),
-      ]);
-
-      if (detailResult.status === "rejected") {
-        setError(
-          getApiErrorMessage(
-            detailResult.reason,
-            "과제 상세 정보를 불러오지 못했습니다.",
-          ),
-        );
-        setDetail(null);
-        setStatusBoard([]);
-        return;
-      }
-
-      const detailResponse = detailResult.value;
-      setDetail(detailResponse);
-
-      if (statusResult.status === "fulfilled") {
-        setStatusBoard(statusResult.value);
-      } else {
-        const statusFallbackMessage =
-          "제출 현황판을 불러오지 못했습니다. 과제 수정은 가능합니다.";
-        const statusApiMessage = getApiErrorMessage(
-          statusResult.reason,
-          statusFallbackMessage,
-        );
-
-        setStatusBoard([]);
-        setStatusBoardError(
-          statusApiMessage === statusFallbackMessage
-            ? statusFallbackMessage
-            : `${statusFallbackMessage} (${statusApiMessage})`,
-        );
-      }
-
-      setEditForm({
-        title: detailResponse.title,
-        description: detailResponse.description,
-        track: detailResponse.track ?? "COMMON",
-        startDate: toLocalDateTimeInputValue(detailResponse.startDate),
-        endDate: toLocalDateTimeInputValue(detailResponse.endDate),
-        deleteFileIds: [],
-      });
-      setEditFiles([]);
-      setFileError("");
-      setFormError("");
-    } catch (loadError) {
-      setError(
-        getApiErrorMessage(loadError, "과제 상세 정보를 불러오지 못했습니다."),
-      );
-      setDetail(null);
-      setStatusBoard([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    void loadDetail();
-  }, [loadDetail]);
+    await fetchDetail();
+  };
 
   const canUpdate = useMemo(() => {
     return (
