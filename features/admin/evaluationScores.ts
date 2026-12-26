@@ -90,8 +90,31 @@ export function getScoreInputError(
 }
 
 /**
- * 평가 저장 실패 사유를 화면 안내로 변환합니다.
+ * 응답 본문의 서버 메시지를 저장 실패 안내로 사용하고, 없으면 기본 안내를 반환합니다.
  * 프록시가 반환한 HTML이 노출되지 않도록 JSON 응답의 message만 사용합니다.
+ *
+ * @param data 저장 API가 반환한 응답 본문
+ * @returns 서버 메시지 또는 기본 저장 실패 안내
+ */
+function getSaveFailureMessage(data: unknown): string {
+  const message = (data as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message.trim().length > 0
+    ? message
+    : SAVE_FAILED_ERROR;
+}
+
+/**
+ * HTTP 요청이 성공했더라도 서버가 저장 완료를 확인해 주었는지 검사합니다.
+ *
+ * @param response 평가 저장 응답
+ * @returns ok가 true이면 null, 그 외에는 화면에 표시할 저장 실패 안내
+ */
+export function getScoreSaveResponseError(response: { ok: boolean }): string | null {
+  return response?.ok === true ? null : getSaveFailureMessage(response);
+}
+
+/**
+ * 평가 저장 요청에서 발생한 오류를 화면 안내로 변환합니다.
  *
  * @param error 저장 요청에서 발생한 원본 오류
  * @returns 권한 없음 안내, 서버 메시지, 기본 안내 중 하나
@@ -100,8 +123,5 @@ export function getScoreSaveErrorMessage(error: unknown): string {
   if (!isAxiosError(error)) return SAVE_FAILED_ERROR;
   if (error.response?.status === 403) return SAVE_FORBIDDEN_ERROR;
 
-  const message: unknown = error.response?.data?.message;
-  return typeof message === "string" && message.trim().length > 0
-    ? message
-    : SAVE_FAILED_ERROR;
+  return getSaveFailureMessage(error.response?.data);
 }
