@@ -51,6 +51,8 @@ describe("isValidPortfolioUrl", () => {
     "https://portfolio",
     "https://-.-",
     "https://1",
+    "https://1/0.0.0.1",
+    "https://203.0.113.10.",
     "https://example.com\\foo",
     "https:\\\\example.com",
     "https://exam\tple.com",

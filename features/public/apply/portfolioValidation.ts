@@ -65,7 +65,11 @@ const isValidPortfolioHost = (hostname: string, source: string) => {
 
   // `https://1`은 0.0.0.1로 보정되므로, IPv4는 원문에 그대로 적은 주소만 허용합니다.
   if (/^\d+(?:\.\d+){3}$/.test(hostname)) {
-    return source.includes(hostname);
+    /** 원문에서 계정 정보, 포트, 경로를 뺀 호스트입니다. */
+    const rawHost = source.match(
+      /^https?:\/\/(?:[^/?#]*@)?([^/?#:]+)/i,
+    )?.[1];
+    return rawHost === hostname;
   }
 
   const labels = hostname.split(".");
