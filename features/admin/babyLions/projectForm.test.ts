@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   getProjectPeriodError,
+  getProjectStatusLabel,
   getProjectTrackLabel,
   getRejectReasonError,
   getSubmissionStatusLabel,
@@ -20,6 +21,17 @@ describe("getProjectTrackLabel", () => {
     ["UNKNOWN" as ProjectTrack, "-"],
   ])("%s 트랙을 %s(으)로 표시한다", (track, label) => {
     expect(getProjectTrackLabel(track)).toBe(label);
+  });
+});
+
+describe("getProjectStatusLabel", () => {
+  it.each([
+    ["ACTIVE", "진행 중"],
+    ["INACTIVE", "비활성"],
+    ["DELETED", "삭제됨"],
+    ["UNKNOWN", "-"],
+  ])("%s 상태를 %s(으)로 표시한다", (status, label) => {
+    expect(getProjectStatusLabel(status)).toBe(label);
   });
 });
 

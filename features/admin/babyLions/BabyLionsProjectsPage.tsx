@@ -4,7 +4,11 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BabyLionsShell from "./BabyLionsShell";
 import { createProject, getProjects } from "./api";
-import { getProjectPeriodError, getProjectTrackLabel } from "./projectForm";
+import {
+  getProjectPeriodError,
+  getProjectStatusLabel,
+  getProjectTrackLabel,
+} from "./projectForm";
 import type { ProjectListItem, ProjectTrack } from "./types";
 import {
   fileListToArray,
@@ -220,7 +224,7 @@ export default function BabyLionsProjectsPage() {
               onChange={(event) => setTrackFilter(event.target.value as "ALL" | ProjectTrack)}
               className="h-10 rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-sm outline-none focus:border-main-1"
             >
-              <option value="ALL">ALL</option>
+              <option value="ALL">전체</option>
               {PROJECT_TRACK_OPTIONS.map((track) => (
                 <option key={track} value={track}>
                   {getProjectTrackLabel(track)}
@@ -270,7 +274,7 @@ export default function BabyLionsProjectsPage() {
                         <br />
                         {formatDateTime(project.deadline)}
                       </td>
-                      <td className="px-3 py-2">{project.status}</td>
+                      <td className="px-3 py-2">{getProjectStatusLabel(project.status)}</td>
                     </tr>
                   ))}
                 </tbody>

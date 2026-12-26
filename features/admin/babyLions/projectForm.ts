@@ -10,6 +10,13 @@ const PROJECT_TRACK_LABELS: Record<ProjectTrack, string> = {
   COMMON: "공통",
 };
 
+/** 과제 상태 코드별 화면 표시 이름입니다. */
+const PROJECT_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "진행 중",
+  INACTIVE: "비활성",
+  DELETED: "삭제됨",
+};
+
 /** 제출 상태 코드별 화면 표시 이름입니다. */
 const SUBMISSION_STATUS_LABELS: Record<SubmissionStatus, string> = {
   NOT_SUBMITTED: "미제출",
@@ -29,6 +36,16 @@ const UNKNOWN_LABEL = "-";
  */
 export function getProjectTrackLabel(track: ProjectTrack | null): string {
   return PROJECT_TRACK_LABELS[track ?? "COMMON"] ?? UNKNOWN_LABEL;
+}
+
+/**
+ * 과제 상태 코드를 한글 라벨로 변환합니다.
+ *
+ * @param status API가 내려준 과제 상태
+ * @returns 화면에 표시할 상태 이름. 정의하지 않은 코드는 "-"
+ */
+export function getProjectStatusLabel(status: string): string {
+  return PROJECT_STATUS_LABELS[status] ?? UNKNOWN_LABEL;
 }
 
 /**

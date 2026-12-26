@@ -259,7 +259,7 @@ export default function BabyLionsProjectDetailPage({
   return (
     <BabyLionsShell
       title={`과제 상세 #${projectId}`}
-      description="과제 내용을 수정하고 제출 현황/제출 API를 함께 관리합니다."
+      description="과제 정보와 아기사자 제출 현황을 함께 관리합니다."
       actions={
         <div className="flex items-center gap-2">
           <Link
