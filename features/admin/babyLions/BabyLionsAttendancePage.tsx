@@ -206,6 +206,7 @@ export default function BabyLionsAttendancePage() {
 
     /** 저장 요청에 담은 명단입니다. 저장 중에 추가로 바꾼 상태는 미저장으로 남깁니다. */
     const { condition: savedCondition, rows: savedRows } = readyRoster;
+    /** 저장 대상입니다. 출석 상태를 선택한 인원만 포함하고, 선택하지 않은 인원은 제외합니다. */
     const users = savedRows.flatMap((item) =>
       hasSelectedAttendanceStatus(item.status)
         ? [{ loginId: item.loginId, status: item.status }]
@@ -221,6 +222,7 @@ export default function BabyLionsAttendancePage() {
       return;
     }
 
+    /** 저장 요청 본문입니다. attendanceDate와 checkedAt의 날짜는 모두 조회가 끝난 명단의 날짜를 따릅니다. */
     const payload: AttendanceSaveRequest = {
       checkedAt: selectedDateCheckedAtString(savedCondition.date),
       attendanceDate: savedCondition.date,
