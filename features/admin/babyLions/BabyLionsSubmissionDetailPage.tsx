@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { safeDecodeURIComponent } from "@/lib/safeDecode";
 import BabyLionsShell from "./BabyLionsShell";
 import { evaluateSubmission, getSubmissionDetail } from "./api";
 import { getRejectReasonError, getSubmissionStatusLabel } from "./projectForm";
@@ -14,13 +15,13 @@ type BabyLionsSubmissionDetailPageProps = {
 };
 
 /**
- * 제출 파일 URL에서 화면용 파일명을 추출한다.
+ * 제출 파일 URL에서 화면용 파일명을 추출한다. 퍼센트 인코딩이 잘못된 파일명은 원문 그대로 반환한다.
  */
 function getSubmissionFileNameFromUrl(fileUrl: string) {
   const normalizedUrl = fileUrl.split("?")[0] ?? fileUrl;
   const fileName = normalizedUrl.split("/").pop();
 
-  return fileName ? decodeURIComponent(fileName) : "첨부파일";
+  return fileName ? safeDecodeURIComponent(fileName) : "첨부파일";
 }
 
 /**
