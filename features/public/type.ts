@@ -101,6 +101,10 @@ export type ResetPasswordVerifyRequest = {
   newPassword: string;
 };
 
+/** 회원가입 API가 허용하는 재적 상태입니다. `ENROLLED`는 재학, `LEAVE`는 휴학을 뜻합니다. */
+export type RegisterEnrollment = "ENROLLED" | "LEAVE";
+
+/** 회원가입 API(`/auth/register`)에 전송하는 요청 본문입니다. */
 export type RegisterRequest = {
   loginId: string;
   email: string;
@@ -109,7 +113,7 @@ export type RegisterRequest = {
   department: string;
   studentNo: string;
   grade: number;
-  enrollment: string;
+  enrollment: RegisterEnrollment;
   birthDate: string;
   phone: string;
   profileImageId?: number;
