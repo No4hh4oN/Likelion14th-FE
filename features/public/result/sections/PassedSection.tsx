@@ -3,7 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import clsx from "clsx";
-import type { InterviewReservation, InterviewSlot } from "../type";
+import { parseDateWithKstFallback } from "../dateTime";
+import { INTERVIEW_SLOT_NOTICES, isSelectableInterviewSlot } from "../status";
+import type {
+  InterviewReservation,
+  InterviewSlot,
+  InterviewSlotViewState,
+} from "../type";
+import InterviewConfirmDialog from "./InterviewConfirmDialog";
 
 /**
  * 서류 합격 후 면접 일정을 선택하는 섹션에서 사용하는 props입니다.
@@ -11,18 +18,18 @@ import type { InterviewReservation, InterviewSlot } from "../type";
 type PassedSectionProps = {
   userName?: string | null;
   slots: InterviewSlot[];
+  /** 조회 실패, 기간 아님, 빈 목록, 선택 가능을 구분하는 표시 상태 */
+  slotViewState: InterviewSlotViewState;
   reservation: InterviewReservation | null;
-  canReserve: boolean;
+  isReloadingSlots: boolean;
   isReserving: boolean;
   reserveErrorMessage: string;
   reserveSuccessMessage: string;
+  /** 확인 모달에서 확정한 슬롯을 예약하는 핸들러 */
   onReserve: (slotId: number) => Promise<void>;
+  /** 슬롯 조회 실패 시 다시 불러오는 핸들러 */
+  onRetryLoadSlots: () => Promise<void>;
 };
-
-/**
- * 서버 시간이 타임존 없이 내려오는 경우 KST로 보정하기 위한 패턴입니다.
- */
-const DATE_WITH_TZ_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * 면접 슬롯을 한국 시간 기준으로 화면에 표시하기 위한 포맷터입니다.
@@ -38,17 +45,14 @@ const KST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
 });
 
 /**
- * 타임존 정보가 없는 날짜 문자열을 KST로 간주해 Date 객체로 변환합니다.
- *
- * @param value 서버에서 내려준 날짜 문자열
- * @returns KST 기준으로 해석 가능한 Date 객체
+ * 확인 모달에 표시할 면접 날짜 포맷터입니다. 예약 완료 화면과 같은 형식을 사용합니다.
  */
-const parseDateWithKstFallback = (value: string) => {
-  const normalized = DATE_WITH_TZ_PATTERN.test(value)
-    ? value
-    : `${value}+09:00`;
-  return new Date(normalized);
-};
+const KST_DATE_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  month: "long",
+  day: "numeric",
+  weekday: "short",
+});
 
 /**
  * Intl 포맷 결과에서 원하는 타입의 값을 꺼냅니다.
@@ -103,6 +107,15 @@ const formatTime = (value: string) => {
   const { hour, minute } = getKstDateTimeParts(value);
   return `${hour}:${minute}`;
 };
+
+/**
+ * 확인 모달에 표시할 슬롯의 날짜와 시간 범위를 생성합니다.
+ *
+ * @param slot 사용자가 선택한 면접 슬롯
+ * @returns `3월 15일 (일) / 14:00-14:10` 형식의 문자열
+ */
+const formatSlotDateTime = (slot: InterviewSlot) =>
+  `${KST_DATE_FORMATTER.format(parseDateWithKstFallback(slot.startAt))} / ${formatTime(slot.startAt)}-${formatTime(slot.endAt)}`;
 
 /**
  * 일자 키에서 월 단위 키(`YYYY-MM`)를 추출합니다.
@@ -217,19 +230,25 @@ const WEEKDAY_LABELS = ["월", "화", "수", "목", "금", "토", "일"] as cons
 /**
  * 서류 합격자에게 면접 일정을 선택하게 하는 화면입니다.
  *
+ * 실수 확정을 막기 위해 시간은 사용자가 직접 선택해야 하며, 확인 모달을 거쳐야 예약을 요청합니다.
+ *
  * @param props 면접 슬롯 목록, 예약 상태, 예약 액션 등 화면에 필요한 값
  * @returns 면접 시간 선택 섹션
  */
 export default function PassedSection({
   userName,
   slots,
+  slotViewState,
   reservation,
-  canReserve,
+  isReloadingSlots,
   isReserving,
   reserveErrorMessage,
   reserveSuccessMessage,
   onReserve,
+  onRetryLoadSlots,
 }: PassedSectionProps) {
+  /** 예약 가능 기간이고 요청 처리 중이 아니어서 일정을 고를 수 있는지 여부입니다. */
+  const canSelect = slotViewState === "SELECTABLE" && !isReserving;
   /**
    * 슬롯 목록을 날짜별로 묶어 달력과 시간 선택 UI에서 재사용합니다.
    */
@@ -284,9 +303,6 @@ export default function PassedSection({
     dayKeys.find((key) => (slotsByDay[key] ?? []).length > 0) ??
     dayKeys[0] ??
     null;
-  const initialMonthKey = firstDayWithSlot
-    ? toMonthKey(firstDayWithSlot)
-    : null;
   /**
    * 월을 바꿨을 때 자동 선택할 첫 예약 가능 날짜를 찾기 위한 매핑입니다.
    */
@@ -306,21 +322,29 @@ export default function PassedSection({
   const [manualSelectedDayKey, setManualSelectedDayKey] = useState<
     string | null
   >(null);
-  const [viewedMonthKey, setViewedMonthKey] = useState<string | null>(
-    reservationDayKey ? toMonthKey(reservationDayKey) : initialMonthKey,
-  );
   const [manualSelectedSlotId, setManualSelectedSlotId] = useState<
     number | null
   >(null);
+  /** 확인 모달에서 재확인 중인 슬롯입니다. 모달이 닫혀 있으면 null입니다. */
+  const [confirmingSlot, setConfirmingSlot] = useState<InterviewSlot | null>(
+    null,
+  );
   const feedbackMessageRef = useRef<HTMLParagraphElement | null>(null);
   const applicantName = userName?.trim() || "지원자";
 
   /**
    * 실제로 우측 시간 목록을 구성할 기준 날짜입니다.
-   * 예약이 있으면 예약 날짜를 우선합니다.
+   * 예약이 있으면 예약 날짜를 우선하고, 재조회로 사라진 날짜는 첫 날짜로 되돌립니다.
    */
   const selectedDayKey =
-    reservationDayKey ?? manualSelectedDayKey ?? firstDayWithSlot;
+    reservationDayKey ??
+    (manualSelectedDayKey && slotsByDay[manualSelectedDayKey]
+      ? manualSelectedDayKey
+      : firstDayWithSlot);
+  /**
+   * 달력에 표시할 월입니다. 슬롯을 다시 불러와도 어긋나지 않도록 선택 날짜에서 계산합니다.
+   */
+  const viewedMonthKey = selectedDayKey ? toMonthKey(selectedDayKey) : null;
   /**
    * 현재 선택한 날짜에 속한 면접 슬롯 목록입니다.
    */
@@ -417,59 +441,56 @@ export default function PassedSection({
   }, [selectedDayKey, slotsByDay, viewedMonthKey]);
 
   /**
-   * 현재 날짜에서 기본 선택되어야 할 슬롯 ID입니다.
-   * 사용자가 직접 고른 슬롯이 없으면 첫 예약 가능 슬롯을 선택합니다.
+   * 사용자가 직접 고른 슬롯입니다. 재조회 후 마감되었거나 사라졌으면 선택이 해제됩니다.
    */
-  const selectedSlotId = useMemo(() => {
-    if (reservation) {
-      return reservation.slotId;
-    }
-
-    if (
-      manualSelectedSlotId !== null &&
-      daySlots.some((slot) => slot.slotId === manualSelectedSlotId)
-    ) {
-      return manualSelectedSlotId;
-    }
-
-    const firstSelectableSlot = daySlots.find((slot) => {
-      if (slot.closed || !slot.available) {
-        return false;
-      }
-
-      return slot.remainingCount === null || slot.remainingCount > 0;
-    });
-
-    return firstSelectableSlot?.slotId ?? null;
-  }, [daySlots, manualSelectedSlotId, reservation]);
+  const selectedSlot =
+    daySlots.find(
+      (slot) =>
+        slot.slotId === manualSelectedSlotId && isSelectableInterviewSlot(slot),
+    ) ?? null;
+  /** 시간 버튼에 선택 표시할 슬롯 ID입니다. 확정된 예약이 있으면 예약 슬롯을 우선합니다. */
+  const selectedSlotId = reservation?.slotId ?? selectedSlot?.slotId ?? null;
+  /** 직접 고른 슬롯이 있고 예약 가능한 상태여서 확인 모달을 열 수 있는지 여부입니다. */
+  const canRequestReserve =
+    selectedSlot !== null && canSelect && !reservation;
+  /** 일정을 선택할 수 없는 이유를 알리는 문구입니다. 선택할 수 있으면 null입니다. */
+  const slotNotice =
+    slotViewState === "SELECTABLE"
+      ? null
+      : INTERVIEW_SLOT_NOTICES[slotViewState];
 
   /**
-   * 현재 선택된 슬롯을 서버에 예약 확정 요청합니다.
+   * 예약을 바로 요청하지 않고, 선택한 일정을 재확인하는 모달을 엽니다.
    */
-  const onClickReserve = async () => {
-    if (!selectedSlotId || isReserving || reservation || !canReserve) {
-      return;
+  const handleOpenConfirm = () => {
+    if (canRequestReserve) {
+      setConfirmingSlot(selectedSlot);
     }
-
-    await onReserve(selectedSlotId);
   };
 
   /**
-   * 달력 월 이동 시 기준 월과 기본 선택 날짜를 함께 갱신합니다.
+   * 모달을 먼저 닫아 중복 클릭을 막은 뒤, 사용자가 확인한 슬롯의 예약을 요청합니다.
+   */
+  const handleConfirmReserve = () => {
+    if (!confirmingSlot) {
+      return;
+    }
+
+    setConfirmingSlot(null);
+    void onReserve(confirmingSlot.slotId);
+  };
+
+  /**
+   * 달력 월 이동 시 해당 월의 첫 날짜를 선택하고, 시간은 다시 고르도록 비웁니다.
    *
    * @param direction 이전 달(-1) 또는 다음 달(1)
    */
   const moveMonth = (direction: -1 | 1) => {
-    if (!viewedMonthKey) {
-      return;
-    }
-
     const nextMonthKey = monthKeys[currentMonthIndex + direction];
     if (!nextMonthKey) {
       return;
     }
 
-    setViewedMonthKey(nextMonthKey);
     setManualSelectedDayKey(firstSelectableDayByMonth[nextMonthKey] ?? null);
     setManualSelectedSlotId(null);
   };
@@ -527,7 +548,7 @@ export default function PassedSection({
                 <button
                   type="button"
                   onClick={() => moveMonth(-1)}
-                  disabled={!canGoPrevMonth || Boolean(reservation)}
+                  disabled={!canGoPrevMonth || Boolean(reservation) || isReserving}
                   className={clsx(
                     "flex h-9 w-9 items-center justify-center rounded-full text-[24px] text-white/55 transition",
                     canGoPrevMonth && !reservation
@@ -544,7 +565,7 @@ export default function PassedSection({
                 <button
                   type="button"
                   onClick={() => moveMonth(1)}
-                  disabled={!canGoNextMonth || Boolean(reservation)}
+                  disabled={!canGoNextMonth || Boolean(reservation) || isReserving}
                   className={clsx(
                     "flex h-9 w-9 items-center justify-center rounded-full lg:text-[24px] text-white/55 transition",
                     canGoNextMonth && !reservation
@@ -590,7 +611,7 @@ export default function PassedSection({
                     disabled={
                       !calendarDay.isSelectable ||
                       Boolean(reservation) ||
-                      !canReserve
+                      !canSelect
                     }
                     className={clsx(
                       "mx-auto flex h-10 w-10 items-center justify-center rounded-full text-[14px] lg:text-[24px] font-light transition",
@@ -605,7 +626,7 @@ export default function PassedSection({
                         "bg-main-1 font-semibold text-white shadow-[0_0_0_4px_rgba(36,146,255,0.16)]",
                       (!calendarDay.isSelectable ||
                         reservation ||
-                        !canReserve) &&
+                        !canSelect) &&
                         "cursor-not-allowed",
                     )}
                   >
@@ -617,21 +638,34 @@ export default function PassedSection({
 
             <div className="rounded-[14px]">
               <div className="min-h-[182px] rounded-[12px] bg-gray-7 p-8 lg:min-h-[300px]">
-                <div className="flex flex-wrap gap-2">
-                  {daySlots.length === 0 ? (
-                    <p className="text-[16px] text-white/55">
-                      선택 가능한 면접 시간이 없습니다.
-                    </p>
-                  ) : (
-                    daySlots.map((slot) => {
+                {/* 예약 실패 안내와 같은 문구가 두 번 표시되지 않도록 합니다. */}
+                {slotNotice && slotNotice !== reserveErrorMessage && (
+                  <p
+                    role="status"
+                    className="text-[16px] font-medium break-keep text-[#FFD9A0] lg:text-[18px]"
+                  >
+                    {slotNotice}
+                  </p>
+                )}
+                {slotViewState === "LOAD_FAILED" ? (
+                  <button
+                    type="button"
+                    onClick={() => void onRetryLoadSlots()}
+                    disabled={isReloadingSlots || isReserving}
+                    className="mt-5 cursor-pointer rounded-full bg-main-1 px-6 py-3 text-[14px] font-bold text-white-1 transition hover:bg-[#3A79D7] disabled:cursor-not-allowed disabled:bg-[#4A4F60] disabled:text-white/45 lg:text-[18px]"
+                  >
+                    다시 시도
+                  </button>
+                ) : (
+                  <div
+                    className={clsx("flex flex-wrap gap-2", slotNotice && "mt-5")}
+                  >
+                    {daySlots.map((slot) => {
                       const selected = selectedSlotId === slot.slotId;
                       const disabled =
-                        !canReserve ||
+                        !canSelect ||
                         Boolean(reservation) ||
-                        !slot.available ||
-                        slot.closed ||
-                        (slot.remainingCount !== null &&
-                          slot.remainingCount <= 0);
+                        !isSelectableInterviewSlot(slot);
 
                       return (
                         <button
@@ -639,6 +673,7 @@ export default function PassedSection({
                           type="button"
                           onClick={() => setManualSelectedSlotId(slot.slotId)}
                           disabled={disabled}
+                          aria-pressed={selected}
                           className={clsx(
                             "rounded-full px-5 py-2 text-[14px] lg:text-[22px] font-light transition",
                             disabled
@@ -651,13 +686,14 @@ export default function PassedSection({
                           {getSlotLabel(slot)}
                         </button>
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
 
               <ul className="mt-2.5 px-0 lg:px-3.25 lg:mt-6 leading-[1.7] text-[12px] text-gray-5 lg:text-[16px]">
-                {daySlots.length === 0 ? (
+                {slotViewState === "LOAD_FAILED" ? null : daySlots.length ===
+                  0 ? (
                   <li>*면접 가능 일정이 열리면 이 영역에 시간이 표시됩니다.</li>
                 ) : (
                   <>
@@ -689,15 +725,6 @@ export default function PassedSection({
               {reserveErrorMessage || reserveSuccessMessage}
             </p>
           )}
-
-          {!reserveErrorMessage &&
-            !reserveSuccessMessage &&
-            !canReserve &&
-            !reservation && (
-              <p className="mt-4 text-[16px] font-medium text-[#FFD9A0]">
-                현재 면접 일정 선택 기간이 아닙니다.
-              </p>
-            )}
         </div>
 
         <div className="mt-26.5 lg:mt-49.25">
@@ -748,23 +775,18 @@ export default function PassedSection({
         <div className="mt-16 flex justify-center">
           <button
             type="button"
-            onClick={onClickReserve}
-            disabled={
-              !selectedSlotId ||
-              isReserving ||
-              Boolean(reservation) ||
-              !canReserve
-            }
+            onClick={handleOpenConfirm}
+            disabled={!canRequestReserve}
             className={clsx(
-              "rounded-full px-8.75 py-4.5 text-[14px] lg:px-37.5 lg:py-6 lg:text-[24px] font-bold transition cursor-pointer",
-              !selectedSlotId || isReserving || reservation || !canReserve
-                ? "cursor-not-allowed bg-[#4A4F60] text-white/45"
-                : "bg-main-1 text-white hover:bg-[#3A79D7]",
+              "rounded-full px-8.75 py-4.5 text-[14px] lg:px-37.5 lg:py-6 lg:text-[24px] font-bold transition",
+              canRequestReserve
+                ? "cursor-pointer bg-main-1 text-white hover:bg-[#3A79D7]"
+                : "cursor-not-allowed bg-[#4A4F60] text-white/45",
             )}
           >
             {reservation
               ? "면접 일정 선택 완료"
-              : !canReserve
+              : slotViewState === "PERIOD_CLOSED"
                 ? "선택 기간 아님"
                 : isReserving
                   ? "저장 중..."
@@ -772,6 +794,18 @@ export default function PassedSection({
           </button>
         </div>
       </div>
+
+      {confirmingSlot && (
+        <InterviewConfirmDialog
+          dateTimeText={formatSlotDateTime(confirmingSlot)}
+          locationText={
+            confirmingSlot.location?.trim() ||
+            "면접 장소는 운영진 안내를 확인해 주세요."
+          }
+          onCancel={() => setConfirmingSlot(null)}
+          onConfirm={handleConfirmReserve}
+        />
+      )}
     </section>
   );
 }

@@ -1,10 +1,12 @@
 import axios from "axios";
 import { apiClient } from "@/lib/axios";
+import { isValidKstDateTime } from "./dateTime";
 import type {
   ApplicationForResultResponse,
   DashboardForResultResponse,
   InterviewReservation,
   InterviewSlot,
+  InterviewSlotsResponse,
   RecruitmentDetailResponse,
 } from "./type";
 
@@ -12,7 +14,6 @@ import type {
  * 면접 예약 실패를 화면 메시지로 매핑하기 위한 에러 코드입니다.
  */
 export type InterviewReservationErrorCode =
-  | "ALREADY_RESERVED"
   | "SLOT_UNAVAILABLE"
   | "RESERVATION_CLOSED"
   | "UNAUTHORIZED"
@@ -102,50 +103,6 @@ export async function getDashboardForResult(
 }
 
 /**
- * 면접 슬롯 조회 시 우선순위대로 시도할 엔드포인트 목록입니다.
- *
- * @param recruitmentId 조회 대상 모집 ID
- * @returns 슬롯 조회 후보 경로 목록
- */
-const interviewSlotPaths = (recruitmentId: number) => [
-  `/recruitments/${recruitmentId}/interview-slots`,
-  `/recruitments/${recruitmentId}/interview/slots`,
-  `/me/recruitments/${recruitmentId}/interview-slots`,
-  `/me/recruitments/${recruitmentId}/interview/slots`,
-];
-
-/**
- * 면접 예약 시도 시 사용할 엔드포인트 후보 목록입니다.
- * 명세 기준 경로를 우선 사용하고, 이전 호환 경로를 뒤에 둡니다.
- *
- * @param recruitmentId 모집 ID
- * @param slotId 예약할 슬롯 ID
- * @returns 예약 요청 경로와 body 후보 목록
- */
-const interviewReservationPaths = (recruitmentId: number, slotId: number) => [
-  {
-    path: `/interview-slots/${slotId}/reserve`,
-    body: undefined,
-  },
-  {
-    path: `/me/recruitments/${recruitmentId}/interview-reservations`,
-    body: { slotId },
-  },
-  {
-    path: `/me/recruitments/${recruitmentId}/interview/reservations`,
-    body: { slotId },
-  },
-  {
-    path: `/recruitments/${recruitmentId}/interview-reservations`,
-    body: { slotId },
-  },
-  {
-    path: `/recruitments/${recruitmentId}/interview/reservations`,
-    body: { slotId },
-  },
-];
-
-/**
  * 숫자 또는 숫자 문자열을 number로 변환합니다.
  *
  * @param value 서버 응답의 원시 값
@@ -165,39 +122,28 @@ const toNumberOrNull = (value: unknown): number | null => {
 };
 
 /**
- * 서버 에러 응답에서 사람이 읽을 수 있는 메시지를 최대한 추출합니다.
+ * 서버 에러 응답에서 사용자에게 그대로 보여 줄 수 있는 메시지를 추출합니다.
+ * `Internal Server Error` 같은 상태 문구나 프록시의 HTML 본문이 화면에 노출되지 않도록
+ * `message` 필드만 신뢰합니다.
  *
  * @param value 서버 응답 body
  * @returns 추출된 메시지, 없으면 null
  */
 const getErrorMessage = (value: unknown): string | null => {
-  if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim();
-  }
-
   if (!value || typeof value !== "object") {
     return null;
   }
 
-  const record = value as Record<string, unknown>;
-  const messageCandidates = [
-    record.message,
-    record.error,
-    record.detail,
-    record.reason,
-  ];
-
-  for (const candidate of messageCandidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-
-  return null;
+  const { message } = value as { message?: unknown };
+  return typeof message === "string" && message.trim().length > 0
+    ? message.trim()
+    : null;
 };
 
 /**
  * Axios 에러를 면접 예약 화면에서 사용할 수 있는 형태로 정규화합니다.
+ * 409는 메시지 내용과 무관하게 선착순 마감으로 봅니다. 본인의 기존 예약과 충돌한 경우는
+ * 호출자가 대시보드를 재조회해 먼저 걸러야 합니다.
  *
  * @param error 예약 요청 중 발생한 예외
  * @returns 상태 코드와 메시지가 정리된 예약 에러 정보
@@ -207,7 +153,11 @@ export const getInterviewReservationErrorInfo = (
 ): InterviewReservationErrorInfo => {
   if (!axios.isAxiosError(error)) {
     return {
-      code: "UNKNOWN",
+      // 토큰 재발급까지 실패하면 공통 인터셉터가 Axios 에러 대신 이 에러를 던집니다.
+      code:
+        error instanceof Error && error.message === "UNAUTHORIZED"
+          ? "UNAUTHORIZED"
+          : "UNKNOWN",
       status: null,
       message: null,
     };
@@ -221,17 +171,16 @@ export const getInterviewReservationErrorInfo = (
     return { code: "UNAUTHORIZED", status, message };
   }
 
-  if (
-    normalizedMessage.includes("already") ||
-    normalizedMessage.includes("duplicate") ||
-    normalizedMessage.includes("이미")
-  ) {
-    return { code: "ALREADY_RESERVED", status, message };
+  if (status === 409) {
+    return { code: "SLOT_UNAVAILABLE", status, message };
+  }
+
+  // 서버 장애 문구(예: "Service unavailable")를 마감으로 오인하지 않도록 먼저 분리합니다.
+  if (status === null || status >= 500) {
+    return { code: "UNKNOWN", status, message };
   }
 
   if (
-    status === 403 ||
-    status === 410 ||
     normalizedMessage.includes("period") ||
     normalizedMessage.includes("window") ||
     normalizedMessage.includes("기간")
@@ -240,10 +189,8 @@ export const getInterviewReservationErrorInfo = (
   }
 
   if (
-    status === 409 ||
     normalizedMessage.includes("full") ||
     normalizedMessage.includes("capacity") ||
-    normalizedMessage.includes("available") ||
     normalizedMessage.includes("closed") ||
     normalizedMessage.includes("마감")
   ) {
@@ -259,6 +206,7 @@ export const getInterviewReservationErrorInfo = (
 
 /**
  * 예약/슬롯 응답에서 공통으로 사용하는 예약 정보를 정규화합니다.
+ * 일시를 해석할 수 없는 항목은 화면 포맷 중 오류를 일으키므로 제외합니다.
  *
  * @param value 서버에서 내려준 예약 응답 원본
  * @returns 화면에서 사용하는 예약 정보, 해석 불가 시 null
@@ -285,6 +233,10 @@ const parseInterviewReservation = (value: unknown): InterviewReservation | null 
   const location = typeof record.location === "string" ? record.location : null;
 
   if (!slotId || !startAt || !endAt) {
+    return null;
+  }
+
+  if (!isValidKstDateTime(startAt) || !isValidKstDateTime(endAt)) {
     return null;
   }
 
@@ -351,130 +303,78 @@ const parseInterviewSlot = (value: unknown): InterviewSlot | null => {
 };
 
 /**
- * 배열 또는 `{ slots: [] }`, `{ items: [] }` 형태의 응답을 배열로 평탄화합니다.
+ * 슬롯 조회 응답을 명세(`InterviewSlotsResponse`) 기준으로 검증하고 화면용 타입으로 정규화합니다.
+ * 형식이 다른 응답을 정상 빈 목록으로 오인하지 않도록 에러로 처리합니다.
  *
  * @param value 서버 응답 데이터
- * @returns 슬롯 파싱 대상으로 사용할 배열
+ * @returns 예약 가능 여부와 시간순으로 정렬된 슬롯 목록
+ * @throws 필수 필드가 없거나 모든 슬롯을 해석할 수 없는 경우 에러
  */
-const toUnknownArray = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) {
-    return value;
+const parseInterviewSlotsResponse = (value: unknown): InterviewSlotsResponse => {
+  const record = (value ?? {}) as Record<string, unknown>;
+
+  if (
+    typeof record.canReserveInterview !== "boolean" ||
+    !Array.isArray(record.slots)
+  ) {
+    throw new Error("INVALID_INTERVIEW_SLOTS_RESPONSE");
   }
 
-  if (!value || typeof value !== "object") {
-    return [];
-  }
-
-  const record = value as Record<string, unknown>;
-  if (Array.isArray(record.slots)) {
-    return record.slots;
-  }
-
-  if (Array.isArray(record.items)) {
-    return record.items;
-  }
-
-  return [];
-};
-
-/**
- * 후보 경로를 순서대로 요청해 가장 먼저 성공한 응답 데이터를 반환합니다.
- *
- * @param paths 순차 시도할 API 경로 목록
- * @returns 첫 성공 응답의 data
- * @throws 모든 경로가 실패하거나 404만 반환한 경우 에러
- */
-async function getFirstSuccessfulData(paths: string[]): Promise<unknown> {
-  let lastError: unknown = null;
-
-  for (const path of paths) {
-    try {
-      const response = await apiClient.get(path, {
-        validateStatus: (status) => status === 200 || status === 404,
-      });
-
-      if (response.status === 200) {
-        return response.data;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  if (lastError) {
-    throw lastError;
-  }
-
-  throw new Error("INTERVIEW_SLOT_ENDPOINT_NOT_FOUND");
-}
-
-/**
- * 모집별 면접 슬롯 목록을 조회해 화면용 타입으로 정규화합니다.
- *
- * @param recruitmentId 조회할 모집 ID
- * @returns 시간순으로 정렬된 슬롯 목록
- */
-export async function getInterviewSlots(
-  recruitmentId: number,
-): Promise<InterviewSlot[]> {
-  const data = await getFirstSuccessfulData(interviewSlotPaths(recruitmentId));
-  return toUnknownArray(data)
+  /** 해석할 수 없는 항목을 제외하고 시작 시각 순으로 정렬한 슬롯 목록입니다. */
+  const slots = record.slots
     .map(parseInterviewSlot)
     .filter((slot): slot is InterviewSlot => slot !== null)
     .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+
+  if (record.slots.length > 0 && slots.length === 0) {
+    throw new Error("INVALID_INTERVIEW_SLOTS_RESPONSE");
+  }
+
+  return {
+    serverTime: typeof record.serverTime === "string" ? record.serverTime : null,
+    canReserveInterview: record.canReserveInterview,
+    slots,
+  };
+};
+
+/**
+ * 모집별 면접 슬롯 목록과 예약 가능 여부를 조회합니다.
+ *
+ * @param recruitmentId 조회할 모집 ID
+ * @returns 예약 가능 여부와 시간순으로 정렬된 슬롯 목록
+ * @throws 요청이 실패하거나 응답 형식이 명세와 다른 경우 에러
+ */
+export async function getInterviewSlots(
+  recruitmentId: number,
+): Promise<InterviewSlotsResponse> {
+  const response = await apiClient.get<unknown>(
+    `/recruitments/${recruitmentId}/interview-slots`,
+  );
+  return parseInterviewSlotsResponse(response.data);
 }
 
 /**
- * 선택한 슬롯으로 면접 예약을 확정합니다.
+ * 선택한 슬롯으로 면접 예약을 확정합니다. 지원자가 직접 되돌릴 수 없는 요청이므로
+ * 호출자는 사용자 확인을 거친 뒤 한 번만 호출해야 합니다.
  *
- * @param recruitmentId 모집 ID
  * @param slotId 예약할 슬롯 ID
- * @returns 예약이 생성된 경우 예약 정보, 응답 본문이 없으면 null
- * @throws 모든 예약 엔드포인트 시도가 실패한 경우 에러
+ * @returns 응답에 예약 정보가 있으면 예약 정보, 없으면 null
+ * @throws 예약 요청이 실패한 경우 서버 응답을 담은 에러
  */
 export async function reserveInterviewSlot(
-  recruitmentId: number,
   slotId: number,
 ): Promise<InterviewReservation | null> {
-  for (const candidate of interviewReservationPaths(recruitmentId, slotId)) {
-    try {
-      const response = await apiClient.post(candidate.path, candidate.body, {
-        validateStatus: (status) =>
-          status === 200 || status === 201 || status === 204 || status === 404,
-      });
+  const response = await apiClient.post<unknown>(
+    `/interview-slots/${slotId}/reserve`,
+  );
+  const data = response.data as {
+    myReservation?: unknown;
+    reservation?: unknown;
+  } | null;
 
-      if (response.status === 404) {
-        continue;
-      }
-
-      if (response.status === 204) {
-        return null;
-      }
-
-      const parsedReservation =
-        parseInterviewReservation(response.data) ||
-        parseInterviewReservation(
-          (response.data as { myReservation?: unknown } | null | undefined)
-            ?.myReservation,
-        ) ||
-        parseInterviewReservation(
-          (response.data as { reservation?: unknown } | null | undefined)
-            ?.reservation,
-        );
-
-      if (!parsedReservation) {
-        return null;
-      }
-
-      return parsedReservation;
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404) {
-        continue;
-      }
-
-      throw error;
-    }
-  }
-
-  throw new Error("INTERVIEW_RESERVATION_ENDPOINT_NOT_FOUND");
+  return (
+    parseInterviewReservation(data) ??
+    parseInterviewReservation(data?.myReservation) ??
+    parseInterviewReservation(data?.reservation)
+  );
 }

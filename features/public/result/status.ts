@@ -1,4 +1,57 @@
-import type { ResultStatus } from "./type";
+import type {
+  InterviewSlot,
+  InterviewSlotsResponse,
+  InterviewSlotViewState,
+  ResultStatus,
+} from "./type";
+
+/**
+ * 면접 일정을 선택할 수 없는 상태별 안내 문구입니다.
+ */
+export const INTERVIEW_SLOT_NOTICES: Record<
+  Exclude<InterviewSlotViewState, "SELECTABLE">,
+  string
+> = {
+  LOAD_FAILED:
+    "면접 일정 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  PERIOD_CLOSED: "현재는 면접 일정을 선택할 수 있는 기간이 아닙니다.",
+  EMPTY: "현재 선택 가능한 면접 일정이 없습니다.",
+};
+
+/**
+ * 지원자가 지금 선택할 수 있는 슬롯인지 판단합니다.
+ *
+ * @param slot 면접 슬롯 정보
+ * @returns 마감되지 않았고 잔여 인원이 있으면 true
+ */
+export const isSelectableInterviewSlot = (slot: InterviewSlot): boolean =>
+  slot.available &&
+  !slot.closed &&
+  (slot.remainingCount === null || slot.remainingCount > 0);
+
+/**
+ * 슬롯 조회 결과를 화면에서 구분해 안내할 상태로 변환합니다.
+ *
+ * @param interviewSlots 마지막으로 성공한 슬롯 조회 결과
+ * @param hasLoadFailed 가장 최근 슬롯 조회가 실패했는지 여부
+ * @returns 면접 일정 선택 영역의 표시 상태
+ */
+export const resolveInterviewSlotViewState = (
+  interviewSlots: InterviewSlotsResponse | null,
+  hasLoadFailed: boolean,
+): InterviewSlotViewState => {
+  if (hasLoadFailed || !interviewSlots) {
+    return "LOAD_FAILED";
+  }
+
+  if (!interviewSlots.canReserveInterview) {
+    return "PERIOD_CLOSED";
+  }
+
+  return interviewSlots.slots.some(isSelectableInterviewSlot)
+    ? "SELECTABLE"
+    : "EMPTY";
+};
 
 /**
  * 결과 페이지에서 유효한 지원 상태 목록입니다.

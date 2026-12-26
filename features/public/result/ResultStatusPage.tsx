@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { getActiveRecruitment } from "@/features/public/home/api";
@@ -14,11 +14,17 @@ import {
   getRecruitmentInfo,
   reserveInterviewSlot,
 } from "./api";
-import { normalizeStatus, resolveResultStatus } from "./status";
+import {
+  INTERVIEW_SLOT_NOTICES,
+  isSelectableInterviewSlot,
+  normalizeStatus,
+  resolveInterviewSlotViewState,
+  resolveResultStatus,
+} from "./status";
 import type {
   DashboardForResultResponse,
   InterviewReservation,
-  InterviewSlot,
+  InterviewSlotsResponse,
   RecruitmentDetailResponse,
   ResultStatus,
 } from "./type";
@@ -27,27 +33,87 @@ import PassedSection from "./sections/PassedSection";
 import FinalPassedSection from "./sections/FinalPassedSection";
 import ReservedSection from "./sections/ReservedSection";
 
+/**
+ * 선착순 마감으로 예약이 실패했고 최신 슬롯 목록을 다시 불러왔을 때의 안내 문구입니다.
+ */
+const SLOT_UNAVAILABLE_MESSAGE =
+  "선택한 면접 시간이 방금 마감되었습니다. 최신 일정을 다시 불러왔으니 다른 시간을 선택해 주세요.";
+
+/**
+ * 서버가 실패 사유를 내려주지 않았을 때 사용하는 기본 예약 실패 문구입니다.
+ */
+const RESERVE_FAILED_MESSAGE =
+  "면접 예약 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+
+/**
+ * URL 쿼리의 지원서·모집 ID를 숫자로 변환합니다.
+ *
+ * @param value URLSearchParams에서 읽은 원본 ID 값
+ * @returns 숫자로 해석할 수 있으면 ID, 아니면 null
+ */
+const parseIdParam = (value: string | null): number | null => {
+  if (!value) {
+    return null;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+/**
+ * URL 쿼리에서 조회 대상을 읽어 결과 화면을 렌더링합니다.
+ * 조회 대상이 바뀌면 key로 본문을 새로 마운트해, 이전 모집의 상태가 남지 않게 합니다.
+ *
+ * @returns 요청한 지원서·모집의 결과 화면
+ */
 export default function ResultStatusPage() {
   const searchParams = useSearchParams();
-  const requestedApplicationId = useMemo(() => {
-    const raw = searchParams.get("applicationId");
-    if (!raw) {
-      return null;
-    }
+  const requestedApplicationId = parseIdParam(
+    searchParams.get("applicationId"),
+  );
+  const requestedRecruitmentId = parseIdParam(
+    searchParams.get("recruitmentId"),
+  );
 
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : null;
-  }, [searchParams]);
-  const requestedRecruitmentId = useMemo(() => {
-    const raw = searchParams.get("recruitmentId");
-    if (!raw) {
-      return null;
-    }
+  // 개발 편의를 위한 최종 합격 섹션 미리보기 기능
+  const preview = searchParams.get("preview");
+  const isPreviewFinalPassed =
+    process.env.NODE_ENV === "development" && preview === "final-passed";
 
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : null;
-  }, [searchParams]);
+  if (isPreviewFinalPassed) {
+    return <FinalPassedSection userName="홍길동" />;
+  }
 
+  return (
+    <ResultStatusContent
+      key={`${requestedRecruitmentId}:${requestedApplicationId}`}
+      requestedApplicationId={requestedApplicationId}
+      requestedRecruitmentId={requestedRecruitmentId}
+    />
+  );
+}
+
+/**
+ * 결과 화면 본문이 조회 대상을 식별하기 위해 받는 props입니다.
+ */
+type ResultStatusContentProps = {
+  /** 쿼리로 요청한 지원서 ID */
+  requestedApplicationId: number | null;
+  /** 쿼리로 요청한 모집 ID. 지원서 ID보다 우선합니다. */
+  requestedRecruitmentId: number | null;
+};
+
+/**
+ * 지원 결과를 조회해 상태별 화면을 보여주고, 서류 합격자의 면접 예약 흐름을 관리합니다.
+ * 한 번 마운트되면 하나의 조회 대상만 다루므로, 호출자는 대상별로 다른 key를 지정해야 합니다.
+ *
+ * @param props 조회할 지원서·모집 ID
+ * @returns 지원 결과 상태에 맞는 화면
+ */
+function ResultStatusContent({
+  requestedApplicationId,
+  requestedRecruitmentId,
+}: ResultStatusContentProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [loadErrorMessage, setLoadErrorMessage] = useState("");
   const [status, setStatus] = useState<ResultStatus | null>(null);
@@ -59,14 +125,39 @@ export default function ResultStatusPage() {
   const [dashboard, setDashboard] = useState<DashboardForResultResponse | null>(
     null,
   );
-  const [slots, setSlots] = useState<InterviewSlot[]>([]);
+  /** 마지막으로 성공한 슬롯 조회 결과입니다. 이후 조회가 실패해도 예약 장소 확인용으로 유지합니다. */
+  const [interviewSlots, setInterviewSlots] =
+    useState<InterviewSlotsResponse | null>(null);
+  /** 가장 최근 슬롯 조회의 실패 여부입니다. 정상 빈 목록과 구분하는 기준입니다. */
+  const [hasSlotLoadFailed, setHasSlotLoadFailed] = useState(false);
+  /** 다시 시도로 슬롯을 불러오는 중인지 여부입니다. 재시도 버튼의 중복 클릭을 막습니다. */
+  const [isReloadingSlots, setIsReloadingSlots] = useState(false);
   const [userName, setUserName] = useState("");
+  /** 예약 요청부터 최신 상태 재조회까지 진행 중인지 여부입니다. */
   const [isReserving, setIsReserving] = useState(false);
+  /** 렌더링 전에 연속으로 들어온 확정 요청까지 막기 위한 동기 잠금입니다. */
+  const isReservingRef = useRef(false);
+  /**
+   * 가장 최근에 시작한 요청의 순번입니다. 새 요청이 시작되거나 화면이 사라지면 증가해,
+   * 이전 요청의 늦은 응답을 구분할 수 있게 합니다.
+   */
+  const requestSequenceRef = useRef(0);
   const [reserveErrorMessage, setReserveErrorMessage] = useState("");
   const [reserveSuccessMessage, setReserveSuccessMessage] = useState("");
 
+  /**
+   * 새 요청의 순번을 발급하고, 응답 시점에 이 요청이 아직 유효한지 확인하는 함수를 돌려줍니다.
+   *
+   * @returns 이후 다른 요청이 시작되었거나 화면이 사라졌으면 true를 반환하는 함수
+   */
+  const beginRequest = () => {
+    requestSequenceRef.current += 1;
+    const sequence = requestSequenceRef.current;
+    return () => sequence !== requestSequenceRef.current;
+  };
+
   useEffect(() => {
-    let isMounted = true;
+    const isStale = beginRequest();
 
     const loadResultData = async () => {
       setIsLoading(true);
@@ -110,16 +201,13 @@ export default function ResultStatusPage() {
           documentResult: nextDashboard.documentResult.result,
         });
 
-        let nextSlots: InterviewSlot[] = [];
-        if (resolvedStatus === "DOC_PASSED") {
-          try {
-            nextSlots = await getInterviewSlots(recruitmentId);
-          } catch {
-            nextSlots = [];
-          }
-        }
+        /** 서류 합격자만 조회하는 슬롯 목록입니다. 실패(null)는 빈 목록과 구분해 재시도로 안내합니다. */
+        const nextInterviewSlots =
+          resolvedStatus === "DOC_PASSED"
+            ? await getInterviewSlots(recruitmentId).catch(() => null)
+            : null;
 
-        if (!isMounted) {
+        if (isStale()) {
           return;
         }
 
@@ -128,9 +216,12 @@ export default function ResultStatusPage() {
         setDashboard(nextDashboard);
         setUserName(nextProfile?.homepage?.name?.trim() ?? "");
         setStatus(resolvedStatus);
-        setSlots(nextSlots);
+        setInterviewSlots(nextInterviewSlots);
+        setHasSlotLoadFailed(
+          resolvedStatus === "DOC_PASSED" && nextInterviewSlots === null,
+        );
       } catch (error) {
-        if (!isMounted) {
+        if (isStale()) {
           return;
         }
 
@@ -141,7 +232,7 @@ export default function ResultStatusPage() {
 
         setLoadErrorMessage(maybeMessage);
       } finally {
-        if (isMounted) {
+        if (!isStale()) {
           setIsLoading(false);
         }
       }
@@ -150,41 +241,56 @@ export default function ResultStatusPage() {
     void loadResultData();
 
     return () => {
-      isMounted = false;
+      // 언마운트 이후 도착하는 조회·재시도·예약 응답을 모두 무효화합니다.
+      requestSequenceRef.current += 1;
     };
   }, [requestedApplicationId, requestedRecruitmentId]);
 
   const reservation: InterviewReservation | null =
     dashboard?.interview?.myReservation ?? null;
+  /** 예약 완료 화면에 표시할 장소입니다. 슬롯 목록의 장소를 예약 응답보다 우선합니다. */
   const reservationLocation = useMemo(() => {
     if (!reservation) {
       return null;
     }
 
-    const matchedSlot = slots.find(
+    const matchedSlot = interviewSlots?.slots.find(
       (slot) => slot.slotId === reservation.slotId,
     );
     return matchedSlot?.location ?? reservation.location ?? null;
-  }, [reservation, slots]);
+  }, [reservation, interviewSlots]);
   const hasDashboardApplication = dashboard?.myApplication != null;
-  const canReserveInterview = dashboard?.interview?.canReserve === true;
+  /** 조회 실패, 기간 아님, 빈 목록, 선택 가능 중 현재 면접 일정 영역의 상태입니다. */
+  const slotViewState = resolveInterviewSlotViewState(
+    interviewSlots,
+    hasSlotLoadFailed,
+  );
   const isFinalResultStatus =
     status === "FINAL_FAILED" || status === "FINAL_PASSED";
   const isResultVisible =
     dashboard?.documentResult.visible === true || isFinalResultStatus;
 
   /**
-   * 예약 시도 직후 대시보드와 슬롯 목록을 다시 조회해 최신 예약 상태를 반영합니다.
+   * 대시보드와 슬롯 목록을 다시 조회해 최신 예약 상태를 반영합니다.
+   *
+   * @param recruitmentId 조회할 모집 ID
+   * @returns 각각의 최신 조회 결과(실패한 항목은 null), 응답이 무효화되었으면 null
    */
   const refreshInterviewState = async (recruitmentId: number) => {
+    const isStale = beginRequest();
     const [dashboardResult, slotsResult] = await Promise.allSettled([
       getDashboardForResult(recruitmentId),
       getInterviewSlots(recruitmentId),
     ]);
 
+    if (isStale()) {
+      return null;
+    }
+
     const nextDashboard =
       dashboardResult.status === "fulfilled" ? dashboardResult.value : null;
-    const nextSlots =
+    /** 재조회한 슬롯 목록입니다. 조회에 실패하면 null입니다. */
+    const nextInterviewSlots =
       slotsResult.status === "fulfilled" ? slotsResult.value : null;
 
     if (nextDashboard) {
@@ -192,6 +298,7 @@ export default function ResultStatusPage() {
       setStatus(
         resolveResultStatus({
           dashboardStatus: nextDashboard.myApplication?.status,
+          // 이전 합격 상태가 최신 응답을 덮어쓰지 않도록 대시보드 값만으로 판정합니다.
           applicationStatus: null,
           isDocumentResultVisible:
             nextDashboard.documentResult.visible === true,
@@ -200,43 +307,68 @@ export default function ResultStatusPage() {
       );
     }
 
-    if (nextSlots) {
-      setSlots(nextSlots);
+    if (nextInterviewSlots) {
+      setInterviewSlots(nextInterviewSlots);
     }
+    setHasSlotLoadFailed(nextInterviewSlots === null);
 
     return {
       nextDashboard,
-      nextSlots,
+      nextInterviewSlots,
     };
   };
 
+  /**
+   * 슬롯 조회 실패 화면에서 일정을 다시 불러옵니다.
+   * 결과를 알 수 없는 예약 요청이 실제로는 성공했을 수 있어 대시보드도 함께 조회합니다.
+   */
+  const handleRetryLoadSlots = async () => {
+    if (!targetRecruitmentId || isReloadingSlots || isReserving) {
+      return;
+    }
+
+    setIsReloadingSlots(true);
+    setReserveErrorMessage("");
+    setReserveSuccessMessage("");
+
+    await refreshInterviewState(targetRecruitmentId);
+    setIsReloadingSlots(false);
+  };
+
+  /**
+   * 사용자가 확인 모달에서 확정한 슬롯을 예약하고, 결과와 관계없이 최신 상태를 다시 조회합니다.
+   *
+   * @param slotId 확정한 슬롯 ID
+   */
   const handleReserveInterview = async (slotId: number) => {
-    if (!targetRecruitmentId || isReserving) {
+    if (
+      !targetRecruitmentId ||
+      isReservingRef.current ||
+      slotViewState !== "SELECTABLE" ||
+      reservation
+    ) {
       return;
     }
 
-    if (!canReserveInterview) {
-      setReserveErrorMessage("현재 면접 일정 선택 기간이 아닙니다.");
-      setReserveSuccessMessage("");
-      return;
-    }
-
-    if (reservation) {
-      return;
-    }
-
+    const isStale = beginRequest();
+    isReservingRef.current = true;
     setIsReserving(true);
     setReserveErrorMessage("");
     setReserveSuccessMessage("");
 
     try {
-      const nextReservation = await reserveInterviewSlot(
-        targetRecruitmentId,
-        slotId,
-      );
+      const nextReservation = await reserveInterviewSlot(slotId);
 
-      const { nextDashboard, nextSlots } =
-        await refreshInterviewState(targetRecruitmentId);
+      if (isStale()) {
+        return;
+      }
+
+      const refreshed = await refreshInterviewState(targetRecruitmentId);
+      if (!refreshed) {
+        return;
+      }
+
+      const { nextDashboard } = refreshed;
 
       if (nextReservation) {
         setDashboard((currentDashboard) =>
@@ -253,24 +385,6 @@ export default function ResultStatusPage() {
         );
       }
 
-      if (!nextSlots && nextReservation) {
-        setSlots((currentSlots) =>
-          currentSlots.map((slot) =>
-            slot.slotId === nextReservation.slotId
-              ? {
-                  ...slot,
-                  available: false,
-                  closed: true,
-                  remainingCount:
-                    slot.remainingCount === null
-                      ? null
-                      : Math.max(slot.remainingCount - 1, 0),
-                }
-              : slot,
-          ),
-        );
-      }
-
       const hasReservationAfterSuccess =
         nextDashboard?.interview?.myReservation != null ||
         nextReservation != null;
@@ -284,9 +398,17 @@ export default function ResultStatusPage() {
 
       setReserveSuccessMessage("면접 일정이 확정되었습니다.");
     } catch (error) {
+      if (isStale()) {
+        return;
+      }
+
       const errorInfo = getInterviewReservationErrorInfo(error);
-      const { nextDashboard, nextSlots } =
-        await refreshInterviewState(targetRecruitmentId);
+      const refreshed = await refreshInterviewState(targetRecruitmentId);
+      if (!refreshed) {
+        return;
+      }
+
+      const { nextDashboard, nextInterviewSlots } = refreshed;
       const latestReservation = nextDashboard?.interview?.myReservation ?? null;
 
       if (latestReservation) {
@@ -297,53 +419,43 @@ export default function ResultStatusPage() {
         return;
       }
 
-      const latestCanReserve =
-        nextDashboard?.interview?.canReserve ?? canReserveInterview;
-      const attemptedSlot =
-        nextSlots?.find((slot) => slot.slotId === slotId) ??
-        slots.find((slot) => slot.slotId === slotId) ??
-        null;
-      const isAttemptedSlotUnavailable =
-        attemptedSlot !== null &&
-        (!attemptedSlot.available ||
-          attemptedSlot.closed ||
-          (attemptedSlot.remainingCount !== null &&
-            attemptedSlot.remainingCount <= 0));
+      /** 예약을 시도하는 사이 선택 가능 기간이 끝났는지 여부입니다. */
+      const isPeriodClosed =
+        nextInterviewSlots?.canReserveInterview === false ||
+        errorInfo.code === "RESERVATION_CLOSED";
+      /** 재조회한 목록에서 찾은, 방금 예약을 시도한 슬롯입니다. */
+      const attemptedSlot = nextInterviewSlots?.slots.find(
+        (slot) => slot.slotId === slotId,
+      );
+      /**
+       * 다른 지원자가 먼저 예약해 마감되었는지 여부입니다.
+       * 대시보드 조회까지 실패했다면 본인 예약으로 찬 자리일 수 있어 마감으로 단정하지 않습니다.
+       */
+      const isSlotUnavailable =
+        errorInfo.code === "SLOT_UNAVAILABLE" ||
+        (nextDashboard !== null &&
+          attemptedSlot !== undefined &&
+          !isSelectableInterviewSlot(attemptedSlot));
 
-      let nextErrorMessage =
-        "면접 시간 확정에 실패했습니다. 잠시 후 다시 시도해 보시거나 운영진에게 문의 바랍니다.";
+      /** 화면에 표시할 실패 안내입니다. 서버 메시지를 우선하고, 없으면 기본 문구를 사용합니다. */
+      let nextErrorMessage = errorInfo.message ?? RESERVE_FAILED_MESSAGE;
 
-      if (!latestCanReserve) {
-        nextErrorMessage = "현재 면접 일정 선택 기간이 아닙니다.";
-      } else if (isAttemptedSlotUnavailable) {
-        nextErrorMessage =
-          "방금 다른 사용자가 먼저 예약해 해당 면접 시간이 마감되었습니다. 다른 시간을 선택해 주세요.";
-      } else if (errorInfo.code === "ALREADY_RESERVED") {
-        nextErrorMessage = "이미 면접 일정이 확정된 상태입니다.";
-      } else if (errorInfo.code === "RESERVATION_CLOSED") {
-        nextErrorMessage = "현재 면접 일정 선택 기간이 아닙니다.";
-      } else if (errorInfo.code === "UNAUTHORIZED") {
+      if (errorInfo.code === "UNAUTHORIZED") {
         nextErrorMessage =
           "로그인 정보가 만료되었습니다. 다시 로그인한 뒤 시도해 주세요.";
-      } else if (errorInfo.code === "SLOT_UNAVAILABLE") {
-        nextErrorMessage =
-          "이미 마감된 면접 시간입니다. 다른 시간을 선택해 주세요.";
+      } else if (isPeriodClosed) {
+        nextErrorMessage = INTERVIEW_SLOT_NOTICES.PERIOD_CLOSED;
+      } else if (isSlotUnavailable && nextInterviewSlots) {
+        // 마감 문구는 최신 목록을 불러왔다고 안내하므로 재조회에 성공했을 때만 사용합니다.
+        nextErrorMessage = SLOT_UNAVAILABLE_MESSAGE;
       }
 
       setReserveErrorMessage(nextErrorMessage);
     } finally {
+      isReservingRef.current = false;
       setIsReserving(false);
     }
   };
-
-  // 개발 편의를 위한 최종 합격 섹션 미리보기 기능
-  const preview = searchParams.get("preview");
-  const isPreviewFinalPassed =
-    process.env.NODE_ENV === "development" && preview === "final-passed";
-
-  if (isPreviewFinalPassed) {
-    return <FinalPassedSection userName="홍길동" />;
-  }
 
   if (isLoading) {
     return (
@@ -434,13 +546,15 @@ export default function ResultStatusPage() {
     return (
       <PassedSection
         userName={userName}
-        slots={slots}
+        slots={interviewSlots?.slots ?? []}
+        slotViewState={slotViewState}
         reservation={reservation}
-        canReserve={canReserveInterview}
+        isReloadingSlots={isReloadingSlots}
         isReserving={isReserving}
         reserveErrorMessage={reserveErrorMessage}
         reserveSuccessMessage={reserveSuccessMessage}
         onReserve={handleReserveInterview}
+        onRetryLoadSlots={handleRetryLoadSlots}
       />
     );
   }
