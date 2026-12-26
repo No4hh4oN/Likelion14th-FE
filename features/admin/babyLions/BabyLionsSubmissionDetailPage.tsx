@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import BabyLionsShell from "./BabyLionsShell";
 import { evaluateSubmission, getSubmissionDetail } from "./api";
+import { getRejectReasonError, getSubmissionStatusLabel } from "./projectForm";
 import type { SubmissionDetail, SubmissionFile } from "./types";
 import { formatDateTime } from "./utils";
 import { normalizeAdminAssetUrl } from "../url";
@@ -43,6 +44,11 @@ function resolveSubmissionFiles(detail: SubmissionDetail): SubmissionFile[] {
   ];
 }
 
+/**
+ * 관리자가 제출물 내용을 확인하고 승인 또는 반려로 평가하는 화면입니다.
+ *
+ * @param submissionId 조회하고 평가할 제출물 ID
+ */
 export default function BabyLionsSubmissionDetailPage({
   submissionId,
 }: BabyLionsSubmissionDetailPageProps) {
@@ -52,6 +58,8 @@ export default function BabyLionsSubmissionDetailPage({
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  /** 평가 요청 전에 발견한 입력 오류입니다. API 오류와 구분해 저장 버튼 옆에 표시합니다. */
+  const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
 
   const load = useCallback(async () => {
@@ -74,12 +82,22 @@ export default function BabyLionsSubmissionDetailPage({
     void load();
   }, [load]);
 
+  /**
+   * 승인 또는 반려 평가를 저장합니다.
+   * 반려 사유가 비어 있으면 요청하지 않습니다.
+   */
   const handleEvaluate = async () => {
     if (isSaving) return;
 
-    setIsSaving(true);
     setMessage("");
     setError("");
+
+    /** 반려 사유가 없을 때 저장을 막고 표시할 안내 문구입니다. 저장할 수 있으면 null입니다. */
+    const rejectReasonError = getRejectReasonError(approved, feedbackText);
+    setFormError(rejectReasonError ?? "");
+    if (rejectReasonError) return;
+
+    setIsSaving(true);
     try {
       const responseMessage = await evaluateSubmission(submissionId, {
         approved,
@@ -129,7 +147,7 @@ export default function BabyLionsSubmissionDetailPage({
               </div>
               <div>
                 <dt className="font-semibold text-gray-2">제출 상태</dt>
-                <dd>{detail.status}</dd>
+                <dd>{getSubmissionStatusLabel(detail.status)}</dd>
               </div>
               <div>
                 <dt className="font-semibold text-gray-2">제출 시각</dt>
@@ -183,7 +201,10 @@ export default function BabyLionsSubmissionDetailPage({
                   type="radio"
                   name="approval"
                   checked={approved}
-                  onChange={() => setApproved(true)}
+                  onChange={() => {
+                    setApproved(true);
+                    setFormError("");
+                  }}
                 />
                 승인
               </label>
@@ -200,20 +221,30 @@ export default function BabyLionsSubmissionDetailPage({
 
             <textarea
               value={feedbackText}
-              onChange={(event) => setFeedbackText(event.target.value)}
+              onChange={(event) => {
+                setFeedbackText(event.target.value);
+                setFormError("");
+              }}
               rows={4}
               placeholder={approved ? "과제 평가" : "반려 사유"}
               className="mt-3 w-full rounded-md border border-[#5d6478] bg-[#454c5d] p-3 text-sm outline-none focus:border-main-1"
             />
 
-            <button
-              type="button"
-              onClick={handleEvaluate}
-              disabled={isSaving}
-              className="mt-4 rounded-lg bg-main-1 px-5 py-2 text-sm font-semibold disabled:opacity-60"
-            >
-              {isSaving ? "저장 중..." : "평가 저장"}
-            </button>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleEvaluate}
+                disabled={isSaving}
+                className="rounded-lg bg-main-1 px-5 py-2 text-sm font-semibold disabled:opacity-60"
+              >
+                {isSaving ? "저장 중..." : "평가 저장"}
+              </button>
+              {formError && (
+                <p role="alert" className="text-sm text-[#ff9ea8]">
+                  {formError}
+                </p>
+              )}
+            </div>
           </section>
         </div>
       )}
