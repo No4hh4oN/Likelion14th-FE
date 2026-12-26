@@ -4,11 +4,6 @@
       "count": 4
     }
   },
-  "features/admin/babyLions/BabyLionsAttendancePage.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "features/admin/babyLions/BabyLionsProjectDetailPage.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
