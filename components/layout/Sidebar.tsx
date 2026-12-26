@@ -4,14 +4,23 @@ import Image from "next/image";
 import type { MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useDialogFocus } from "@/components/common/useDialogFocus";
 
+/** 사이드바 메뉴를 표시하는 데 필요한 값입니다. */
 type SidebarProps = {
+  /** 메뉴가 열려 있는지 여부 */
   isOpen: boolean;
+  /** 메뉴를 닫을 때 실행할 동작 */
   onClose: () => void;
+  /** 메뉴 위에 표시할 로그인 또는 사용자 정보 영역 */
   authSection?: ReactNode;
 };
 
+/**
+ * 화면 오른쪽에서 열리는 전체 메뉴입니다.
+ * 닫혀 있는 동안에는 화면 밖에 남아 있는 링크와 버튼으로 초점이 들어가지 않게 막습니다.
+ */
 export default function Sidebar({
   isOpen,
   onClose,
@@ -20,12 +29,17 @@ export default function Sidebar({
   const pathname = usePathname();
   const [currentHash, setCurrentHash] = useState("");
   const [isAboutActiveByScroll, setIsAboutActiveByScroll] = useState(false);
+  /** 초점을 가둘 메뉴 영역입니다. */
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  /** 메뉴에 표시할 이동 항목입니다. */
   const menus = [
-    { label: "Main", href: "/" },
-    { label: "About", href: "/#about" },
+    { label: "홈", href: "/" },
+    { label: "소개", href: "/#about" },
     { label: "FAQ", href: "/14/faq" },
-    { label: "Staff", href: "/14/staff" },
+    { label: "운영진", href: "/14/staff" },
   ] as const;
+
+  useDialogFocus({ isOpen, dialogRef: sidebarRef, onEscape: onClose });
 
   useEffect(() => {
     const syncHash = () => {
@@ -151,25 +165,29 @@ export default function Sidebar({
 
   return (
     <>
-      <button
-        type="button"
-        aria-label="Close menu"
+      {/* 마우스로 바깥을 눌러 닫는 영역입니다. 키보드와 스크린리더는 Escape와 닫기 버튼을 사용합니다. */}
+      <div
+        aria-hidden="true"
         onClick={onClose}
         className={`fixed left-0 top-0 z-40 h-dvh w-screen cursor-default bg-black/35 backdrop-blur-[3px] transition-opacity duration-500 md:bg-black/20 md:backdrop-blur-0 ${
           isOpen ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
       />
       <aside
-        className={`fixed right-0 top-0 z-50 h-dvh w-[min(320px,78vw)] bg-[#30333c] shadow-xl transition-transform duration-500 ease-out md:w-[min(412px,100vw)] md:bg-[#303136] ${
+        ref={sidebarRef}
+        tabIndex={-1}
+        inert={!isOpen}
+        className={`fixed right-0 top-0 z-50 h-dvh w-[min(320px,78vw)] bg-[#30333c] shadow-xl transition-transform duration-500 ease-out outline-none md:w-[min(412px,100vw)] md:bg-[#303136] ${
           isOpen ? "translate-x-0" : "translate-x-full"
         }`}
         role="dialog"
         aria-modal="true"
+        aria-label="메뉴"
         aria-hidden={!isOpen}
       >
         <button
           type="button"
-          aria-label="Close menu"
+          aria-label="메뉴 닫기"
           onClick={onClose}
           className="absolute right-3 top-3 z-20 inline-flex h-11 w-11 items-center justify-center rounded-md border border-none cursor-pointer md:hidden"
         >
@@ -184,7 +202,7 @@ export default function Sidebar({
         <div className="hidden h-16 items-center justify-end px-4 md:flex">
           <button
             type="button"
-            aria-label="Close menu"
+            aria-label="메뉴 닫기"
             onClick={onClose}
             className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-none cursor-pointer"
           >

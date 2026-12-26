@@ -63,8 +63,26 @@ export default function FinalPendingPassTable({
                 }`}
               >
                 {!compact && <td>{result.page.page * result.page.size + index + 1}</td>}
-                <td>{item.applicationId}</td>
-                <td>{formatPartLabel(item.applyPart, "spaced")}</td>
+                <td>
+                  {/* 행의 마우스 클릭과 겹쳐 상세가 두 번 열리지 않도록 이벤트 전파를 막습니다. */}
+                  <button
+                    type="button"
+                    aria-label="지원자 상세 보기"
+                    aria-describedby={`applicant-${item.applicationId}-id applicant-${item.applicationId}-part`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectApplication?.(item.applicationId);
+                    }}
+                    className="cursor-pointer rounded px-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-main-1"
+                  >
+                    <span id={`applicant-${item.applicationId}-id`}>
+                      {item.applicationId}
+                    </span>
+                  </button>
+                </td>
+                <td id={`applicant-${item.applicationId}-part`}>
+                  {formatPartLabel(item.applyPart, "spaced")}
+                </td>
                 <td>
                   {typeof item.interviewAvgScore === "number"
                     ? item.interviewAvgScore.toFixed(1)

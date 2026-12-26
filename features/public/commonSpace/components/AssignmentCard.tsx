@@ -100,6 +100,8 @@ export default function AssignmentCard({
   const activeDialogGenerationRef = useRef<number | null>(null);
   /** 화면을 떠난 뒤 실패한 취소를 다른 화면에서 안내하지 않도록 확인하는 값이다. */
   const isMountedRef = useRef(false);
+  /** 제출을 마쳐 제출 버튼이 사라졌을 때 초점을 받을 카드다. */
+  const cardRef = useRef<HTMLLIElement | null>(null);
   const [isCancellingSubmission, setIsCancellingSubmission] = useState(false);
   /** 제출 상태를 다시 조회하는 중인지 여부다. */
   const [isRetryingStatus, setIsRetryingStatus] = useState(false);
@@ -274,15 +276,16 @@ export default function AssignmentCard({
 
   return (
     <li
+      ref={cardRef}
       className={clsx(
-        "group relative overflow-hidden rounded-[14px] bg-foreground",
+        "relative overflow-hidden rounded-[14px] bg-foreground",
         cardShadowClassName,
         onClick && "cursor-pointer",
       )}
       onClick={onClick}
       onKeyDown={handleCardKeyDown}
       role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
+      tabIndex={onClick ? 0 : -1}
     >
       <div
         className={`flex flex-col items-start justify-between gap-4 px-5 py-4 sm:px-6 sm:py-5 lg:flex-row lg:items-center lg:px-8 lg:py-6.5 ${
@@ -333,11 +336,11 @@ export default function AssignmentCard({
             : unsubmittedBodyMessage}
 
           {isSubmittableAssignment ? (
-            <div className="mt-6 flex justify-center md:hidden">
+            <div className="mt-6 flex justify-center">
               <button
                 type="button"
                 onClick={handleOpenSubmitDialog}
-                className="rounded-[12px] bg-main-1 px-6 py-3 text-[16px] font-bold text-white-1"
+                className="cursor-pointer rounded-[12px] bg-main-1 px-6 py-3 text-[16px] font-bold text-white-1 outline-offset-2 hover:shadow-[0_0_6px_#829797] focus-visible:outline-2 focus-visible:outline-main-1 md:rounded-[14px] md:px-12 md:py-6 md:text-[20px]"
               >
                 과제 제출하기
               </button>
@@ -425,6 +428,7 @@ export default function AssignmentCard({
 
             <button
               type="button"
+              aria-expanded={isReviewOpen}
               onClick={(event) => {
                 event.stopPropagation();
                 setIsReviewOpen((prev) => !prev);
@@ -453,7 +457,9 @@ export default function AssignmentCard({
             </button>
           </div>
 
+          {/* 접힌 동안에는 보이지 않는 수정·취소 버튼으로 초점이 들어가지 않게 막는다. */}
           <div
+            inert={!isReviewOpen}
             className={clsx(
               "grid transition-[grid-template-rows,opacity] duration-300 ease-out",
               isReviewOpen
@@ -511,18 +517,6 @@ export default function AssignmentCard({
         </div>
       ) : null}
 
-      {isSubmittableAssignment ? (
-        <div className="pointer-events-none absolute inset-0 z-10 hidden items-center justify-center bg-[#303136]/80 opacity-0 backdrop-blur-[4px] transition-opacity duration-200 md:flex md:group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={handleOpenSubmitDialog}
-            className="pointer-events-auto rounded-[14px] bg-main-1 px-12 py-6 text-[20px] font-bold text-white-1 cursor-pointer hover:shadow-[0_0_6px_#829797]"
-          >
-            과제 제출하기
-          </button>
-        </div>
-      ) : null}
-
       {dialogGeneration !== null ? (
         <AssignmentSubmitDialog
           key={dialogGeneration}
@@ -532,6 +526,7 @@ export default function AssignmentCard({
           initialContent={assignment.submissionContent}
           initialFiles={submissionFiles}
           submitButtonLabel={submitDialogButtonLabel}
+          fallbackFocusRef={cardRef}
         />
       ) : null}
     </li>
