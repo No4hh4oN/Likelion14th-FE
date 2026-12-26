@@ -452,7 +452,7 @@ export default function CalendarManageSection() {
         <div>
           <h2 className="text-lg font-semibold">캘린더 일정 관리</h2>
           <p className="mt-1 text-sm text-gray-4">
-            마이페이지 캘린더에 노출되는 일정을 생성하고, 월별 목록에서 바로 삭제할 수 있습니다.
+            마이페이지 캘린더에 노출되는 일정을 생성·수정·삭제할 수 있습니다.
           </p>
         </div>
         <button

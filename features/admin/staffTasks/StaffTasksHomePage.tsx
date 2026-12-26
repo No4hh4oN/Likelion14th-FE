@@ -23,7 +23,7 @@ export default function StaffTasksHomePage() {
           <p className="text-sm font-semibold text-gray-2">캘린더 카테고리</p>
           <h3 className="mt-1 text-lg font-bold">일정 작성/삭제</h3>
           <p className="mt-2 text-sm text-gray-4">
-            마이페이지 캘린더에 노출되는 일정을 전용 화면에서 생성하고 월별 목록에서 삭제합니다.
+            마이페이지 캘린더에 노출되는 일정을 전용 화면에서 생성·수정·삭제합니다.
           </p>
         </Link>
 

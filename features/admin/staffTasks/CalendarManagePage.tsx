@@ -9,7 +9,7 @@ export default function CalendarManagePage() {
   return (
     <StaffTasksShell
       title="운영진 일정 관리"
-      description="마이페이지 캘린더에 노출되는 일정을 생성하고, 월별 목록에서 삭제할 수 있습니다."
+      description="마이페이지 캘린더에 노출되는 일정을 생성·수정·삭제할 수 있습니다."
       actions={
         <Link
           href="/admin/staff-tasks"
