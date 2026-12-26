@@ -32,6 +32,12 @@ const MAX_ZIP_ENTRIES = 0xffff;
 /** ZIP64 확장 없이 표현할 수 있는 최대 바이트 크기와 위치입니다. */
 const MAX_ZIP_BYTES = 0xffffffff;
 
+/** 경로 하나를 해석할 때 허용하는 최대 링크 횟수입니다. 순환 링크로 추적이 끝나지 않는 상황을 막습니다. */
+const MAX_LINK_HOPS = 40;
+
+/** 현재 OS의 경로 구분자입니다. Linux에서는 `\`가 파일명에 쓰일 수 있어 `/`만 구분자로 봅니다. */
+const PATH_SEPARATORS = path.sep === "\\" ? /[\\/]/ : /\//;
+
 /** ZIP의 UTF-8 파일명 플래그입니다. 한글 파일명이 OS와 관계없이 보존되게 합니다. */
 const UTF8_NAME_FLAG = 0x0800;
 
@@ -70,39 +76,88 @@ export function isEnvFilePath(filePath) {
 }
 
 /**
+ * 경로를 루트부터 한 요소씩 따라가며 실제로 거치는 모든 위치를 반환합니다.
+ * 상위 폴더가 링크이면 그 대상으로 옮겨 남은 경로를 이어서 해석하므로, 최종 경로에 드러나지 않는 중간 링크도 포함됩니다.
+ *
+ * @param {string} filePath 따라갈 절대 경로
+ * @returns {string[]} 거쳐 간 폴더·파일·링크의 경로. 상위 폴더는 실제 경로로 표기합니다.
+ * @throws {Error} 대상이 없거나 링크를 `MAX_LINK_HOPS`보다 많이 거치면 던집니다.
+ */
+export function tracePath(filePath) {
+  const visited = [];
+  let resolved = path.parse(filePath).root;
+  let pending = filePath.slice(resolved.length).split(PATH_SEPARATORS);
+  let linkHops = 0;
+
+  while (pending.length > 0) {
+    const [segment, ...rest] = pending;
+    pending = rest;
+
+    if (segment === "" || segment === ".") {
+      continue;
+    }
+    if (segment === "..") {
+      resolved = path.dirname(resolved);
+      continue;
+    }
+
+    const currentPath = path.join(resolved, segment);
+
+    if (!lstatSync(currentPath).isSymbolicLink()) {
+      // Windows의 짧은 이름(8.3)과 대소문자 차이를 실제 이름으로 통일합니다.
+      resolved = realpathSync.native(currentPath);
+      visited.push(resolved);
+      continue;
+    }
+
+    visited.push(currentPath);
+    linkHops += 1;
+
+    if (linkHops > MAX_LINK_HOPS) {
+      throw new Error(`링크를 ${MAX_LINK_HOPS}번 넘게 거쳐 패키징할 수 없습니다: ${filePath}`);
+    }
+
+    const target = readlinkSync(currentPath);
+    const targetRoot = path.parse(target).root;
+
+    // 절대 링크는 대상의 루트부터, 상대 링크는 링크가 실제로 놓인 폴더부터 이어서 해석합니다.
+    if (targetRoot) {
+      resolved = path.resolve(resolved, targetRoot);
+    }
+    pending = [...target.slice(targetRoot.length).split(PATH_SEPARATORS), ...pending];
+  }
+
+  return visited;
+}
+
+/**
  * 파일의 논리 경로, 실제 경로, 그 사이에 거치는 링크 경로 중 하나라도 `.env*`를 지나는지 확인합니다.
  * ZIP에는 링크 이름만 남아 완성된 뒤에는 원본을 알 수 없으므로, 복사와 수집 단계에서 이 검사로 막아야 합니다.
- * 모든 경로는 기준 폴더에 대한 상대 경로로 판정해, 저장소의 상위 폴더 이름 때문에 정상 파일이 제외되지 않게 합니다.
+ * 기준 폴더에 도달할 때까지 거치는 위치는 판정에서 빼, 저장소의 상위 폴더 이름 때문에 정상 파일이 제외되지 않게 합니다.
  *
  * @param {string} rootDir 판정 기준이 되는 폴더
- * @param {string} sourcePath 검사할 파일, 폴더 또는 링크의 경로
+ * @param {string} sourcePath 기준 폴더 안에 있는 파일, 폴더 또는 링크의 경로
  * @returns {boolean} 환경 파일이거나 환경 파일·폴더로 이어지면 true
  * @throws {Error} 대상이 없는 링크이거나 링크가 순환하면 던집니다.
  */
 export function leadsToEnvFile(rootDir, sourcePath) {
   const realRoot = realpathSync.native(rootDir);
   const realPath = realpathSync.native(sourcePath);
+  const relativePath = path.relative(rootDir, sourcePath);
 
-  if (isEnvFilePath(path.relative(realRoot, realPath))) {
+  if (isEnvFilePath(relativePath) || isEnvFilePath(path.relative(realRoot, realPath))) {
     return true;
   }
-
-  // 링크에 적힌 경로는 논리 경로와 실제 경로 중 어느 쪽 표기인지 알 수 없어 두 기준으로 모두 판정합니다.
-  let currentPath = path.resolve(sourcePath);
-
-  while (true) {
-    const visitedPath = currentPath;
-
-    if ([rootDir, realRoot].every((base) => isEnvFilePath(path.relative(base, visitedPath)))) {
-      return true;
-    }
-    if (!lstatSync(currentPath).isSymbolicLink()) {
-      return false;
-    }
-
-    // 상대 링크는 링크가 실제로 놓인 폴더를 기준으로 해석해야 링크된 폴더 안에서도 올바른 대상을 찾습니다.
-    currentPath = path.resolve(realpathSync.native(path.dirname(currentPath)), readlinkSync(currentPath));
+  // 실제 위치가 논리 경로와 같으면 링크를 거치지 않은 것이므로 대부분의 일반 파일은 추적을 생략합니다.
+  if (realPath === path.join(realRoot, relativePath)) {
+    return false;
   }
+
+  const rootPaths = new Set(tracePath(path.resolve(rootDir)));
+
+  return tracePath(path.resolve(sourcePath)).some(
+    (visitedPath) => !rootPaths.has(visitedPath) && isEnvFilePath(path.basename(visitedPath)),
+  );
 }
 
 /**

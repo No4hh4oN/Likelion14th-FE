@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -11,6 +11,7 @@ import {
   isEnvFilePath,
   packageStandalone,
   readZipEntryNames,
+  tracePath,
   verifyArchive,
   writeZip,
 } from "./package-standalone.mjs";
@@ -30,6 +31,16 @@ function writeFixture(relativePath: string, content = relativePath) {
   mkdirSync(path.dirname(filePath), { recursive: true });
   writeFileSync(filePath, content);
   return filePath;
+}
+
+/**
+ * 임시 저장소 안에 폴더 링크를 만듭니다. Windows에서는 관리자 권한이 필요 없는 정션을 사용합니다.
+ *
+ * @param linkPath 임시 저장소 루트 기준 링크 경로
+ * @param targetPath 임시 저장소 루트 기준 대상 폴더 경로
+ */
+function linkFixture(linkPath: string, targetPath: string) {
+  symlinkSync(path.join(rootDir, targetPath), path.join(rootDir, linkPath), "junction");
 }
 
 beforeEach(() => {
@@ -83,6 +94,21 @@ describe("writeZip", () => {
   });
 });
 
+describe("tracePath", () => {
+  it("링크를 40번까지 따라가고 그보다 많으면 중단한다", () => {
+    writeFixture("data/item.txt");
+    linkFixture("link-1", "data");
+    for (let hop = 2; hop <= 41; hop += 1) {
+      linkFixture(`link-${hop}`, `link-${hop - 1}`);
+    }
+    // 임시 폴더 자체가 링크인 OS에서도 횟수가 달라지지 않도록 실제 경로에서 시작합니다.
+    const realRoot = realpathSync.native(rootDir);
+
+    expect(tracePath(path.join(realRoot, "link-40"))).toContain(path.join(realRoot, "data"));
+    expect(() => tracePath(path.join(realRoot, "link-41"))).toThrow("40번 넘게");
+  });
+});
+
 describe("collectArchiveFiles", () => {
   it("폴더 링크는 내용으로 수집하고 순환 링크는 거부한다", () => {
     writeFixture("real/index.js");
@@ -115,6 +141,35 @@ describe("collectArchiveFiles", () => {
 
     expect(files.map(({ name }) => name)).toEqual(["server.js"]);
     expect(excluded).toEqual(["direct", "nested"]);
+  });
+
+  it("링크 대상의 상위 폴더가 .env* 링크를 거치는 다중 홉도 제외하고 정상 다중 홉은 수집한다", () => {
+    writeFixture("outside/data/sub/item.txt");
+    writeFixture("standalone/server.js");
+    linkFixture("outside/.ENV.alias", "outside/data");
+    linkFixture("outside/middle", "outside/.ENV.alias");
+    linkFixture("standalone/linked", "outside/middle/sub");
+    linkFixture("outside/safe", "outside/data");
+    linkFixture("outside/safe-middle", "outside/safe");
+    linkFixture("standalone/normal", "outside/safe-middle/sub");
+
+    const { files, excluded } = collectArchiveFiles(path.join(rootDir, "standalone"));
+
+    expect(files.map(({ name }) => name)).toEqual(["normal/item.txt", "server.js"]);
+    expect(excluded).toEqual(["linked"]);
+  });
+
+  it("저장소 자체가 .env* 링크를 거쳐 열려 있어도 정상 파일과 링크는 수집한다", () => {
+    writeFixture("real/repo/standalone/server.js");
+    writeFixture("real/repo/packages/lib/index.js");
+    linkFixture(".env-workspace", "real");
+    linkFixture("opened", ".env-workspace/repo");
+    linkFixture("real/repo/standalone/lib", "opened/packages/lib");
+
+    const { files, excluded } = collectArchiveFiles(path.join(rootDir, "opened", "standalone"));
+
+    expect(files.map(({ name }) => name)).toEqual(["lib/index.js", "server.js"]);
+    expect(excluded).toEqual([]);
   });
 
   // Windows에서는 상대 심볼릭 링크 생성에 별도 권한이 필요해 권한이 있을 때만 검사합니다.
@@ -216,6 +271,23 @@ describe("packageStandalone", () => {
     expect(readZipEntryNames(zipPath).sort()).toEqual([".next/static/app.js", "public/logo.svg", "server.js"]);
     expect(excluded).toContain("linked");
     expect(existsSync(secretPath)).toBe(true);
+  });
+
+  it("public과 static의 다중 홉 .env* 링크를 복사하지 않는다", () => {
+    writeFixture(".next/standalone/server.js");
+    writeFixture(".next/static/app.js");
+    writeFixture("public/logo.svg");
+    writeFixture("outside/data/sub/item.txt");
+    linkFixture("outside/.ENV.alias", "outside/data");
+    linkFixture("outside/middle", "outside/.ENV.alias");
+    linkFixture("public/linked", "outside/middle/sub");
+    linkFixture(".next/static/linked", "outside/middle/sub");
+
+    const { zipPath } = packageStandalone(rootDir);
+
+    expect(readZipEntryNames(zipPath).sort()).toEqual([".next/static/app.js", "public/logo.svg", "server.js"]);
+    expect(existsSync(path.join(rootDir, ".next/standalone/public/linked"))).toBe(false);
+    expect(existsSync(path.join(rootDir, ".next/standalone/.next/static/linked"))).toBe(false);
   });
 
   it("빌드 결과가 없으면 이전 ZIP을 남기지 않고 실패한다", () => {
