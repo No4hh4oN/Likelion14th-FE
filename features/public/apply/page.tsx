@@ -14,6 +14,7 @@ import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
 import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
+import { getUploadErrorMessage, validateUploadFiles } from "@/lib/uploadValidation";
 import {
   createApplicationDraft,
   getActiveRecruitment,
@@ -25,6 +26,13 @@ import {
   updateSubmittedApplication,
   uploadApplicationFile,
 } from "./api";
+import {
+  createPortfolioUploadTargets,
+  PORTFOLIO_UPLOAD_RULE,
+  uploadPortfolioTargets,
+  type FailedPortfolioUpload,
+  type PortfolioUploadTarget,
+} from "./portfolioUpload";
 import {
   getPortfolioError,
   isPortfolioRequiredPart,
@@ -387,6 +395,12 @@ const getAccountKey = (): string | null => {
 const sectionCardClass =
   "rounded-[10px] bg-gray-7 px-3 py-6 shadow-[0_8px_24px_rgba(0,0,0,0.16)] lg:px-7 lg:py-12";
 const MAX_PORTFOLIO_FILES = 3;
+/** 성공한 파일이 하나도 없을 때 표시하는 업로드 실패 안내입니다. */
+const PORTFOLIO_UPLOAD_FAILURE_MESSAGE =
+  "파일 업로드에 실패했습니다. 잠시 후 다시 시도해주세요.";
+/** 성공한 파일은 남아 있고 일부 파일만 실패했을 때 표시하는 확정 안내입니다. */
+const PORTFOLIO_PARTIAL_FAILURE_MESSAGE =
+  "일부 파일 업로드에 실패했습니다. 성공한 파일은 유지되었으며 실패한 파일만 다시 시도할 수 있습니다.";
 const partQuestionGuideTextMap: Partial<Record<PartKey, string>> = {
   "front-end": `이 문제는 정답을 맞히는 것이 목적이 아닙니다.
 실제로 왜 이런 일이 발생할지 자유롭게 추측하고, 본인이 프론트엔드라면 어떤 방식으로 문제를 줄일지 논리를 설명해 주세요.
@@ -399,9 +413,6 @@ const partQuestionGuideTextMap: Partial<Record<PartKey, string>> = {
 반드시 하나의 정답이 있는 문제는 아니며, 왜 그렇게 생각했는지 본인의 논리를 함께 적어주시면 됩니다.
 정확한 기술 용어를 몰라도 괜찮습니다.`,
 };
-
-const isPdfFile = (file: File) =>
-  file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 
 const normalizePortfolioFileName = (fileId: number, originalName?: string) => {
   const trimmed = originalName?.trim();
@@ -480,6 +491,14 @@ function ApplyPageContent() {
   const [uploadedPortfolioFiles, setUploadedPortfolioFiles] = useState<
     UploadedPortfolioFile[]
   >([]);
+  /**
+   * 업로드에 실패해 다시 시도하거나 제거할 수 있는 파일입니다. 서버에 없는 파일이므로 저장과 제출에는 포함하지 않습니다.
+   */
+  const [failedPortfolioFiles, setFailedPortfolioFiles] = useState<
+    FailedPortfolioUpload[]
+  >([]);
+  /** 업로드하기 전에 제외한 파일의 안내입니다. 나머지 파일을 업로드하는 동안에도 유지합니다. */
+  const [portfolioFileError, setPortfolioFileError] = useState("");
   /**
    * 현재 편집 중인 지원서 ID입니다.
    * 저장 시 이 ID의 답변 전체를 덮어쓰므로, 기존 답변 복원을 마쳤거나 이 화면에서 새로 생성한 경우에만 설정합니다.
@@ -574,10 +593,15 @@ function ApplyPageContent() {
    * 현재 지원서가 제출 완료 상태인지 여부입니다.
    */
   const isSubmitted = applicationStatus === "SUBMITTED";
+  /**
+   * 새로 선택할 수 있는 파일 수입니다. 다시 시도할 때 최대 개수를 넘지 않도록 실패한 파일의 자리도 남겨 둡니다.
+   */
   const remainingPortfolioFileSlots = Math.max(
     0,
-    MAX_PORTFOLIO_FILES - portfolioFileCount,
+    MAX_PORTFOLIO_FILES - portfolioFileCount - failedPortfolioFiles.length,
   );
+  /** 최대 개수를 모두 업로드했는지 여부입니다. */
+  const isPortfolioUploadComplete = portfolioFileCount >= MAX_PORTFOLIO_FILES;
   const canAddMorePortfolioFiles = remainingPortfolioFileSlots > 0;
   const isPortfolioUploadDisabled =
     !canEditApplication || isBusy || !canAddMorePortfolioFiles;
@@ -585,14 +609,16 @@ function ApplyPageContent() {
     portfolioFileCount > 0
       ? `${portfolioFileCount}/${MAX_PORTFOLIO_FILES}개 파일 업로드됨`
       : "포트폴리오 파일을 선택해 주세요.";
+  /** 파일 선택 영역에 표시할 버튼 문구입니다. */
   const portfolioUploadButtonText = isUploadingFile
     ? "업로드 중..."
-    : canAddMorePortfolioFiles
-      ? "파일 찾기"
-      : "업로드 완료";
-  const portfolioUploadGuideText = canAddMorePortfolioFiles
-    ? `PDF만 업로드 가능 (최대 ${MAX_PORTFOLIO_FILES}개, 남은 ${remainingPortfolioFileSlots}개)`
-    : `최대 ${MAX_PORTFOLIO_FILES}개 업로드를 완료했습니다.`;
+    : isPortfolioUploadComplete
+      ? "업로드 완료"
+      : "파일 찾기";
+  /** 파일 선택 영역 아래에 표시할 허용 형식과 남은 개수입니다. */
+  const portfolioUploadGuideText = isPortfolioUploadComplete
+    ? `최대 ${MAX_PORTFOLIO_FILES}개 업로드를 완료했습니다.`
+    : `PDF만 업로드 가능 (최대 ${MAX_PORTFOLIO_FILES}개, 남은 ${remainingPortfolioFileSlots}개)`;
   /** 포트폴리오 필수 안내와 신입생 면제 항목을 보여줄 파트인지 여부입니다. */
   const isPortfolioRequired = isPortfolioRequiredPart(
     partKeyToApplyPart[selectedPart],
@@ -640,6 +666,8 @@ function ApplyPageContent() {
     setPartAnswers(emptyPartAnswerMap);
     setPortfolioUrl("");
     setUploadedPortfolioFiles([]);
+    setFailedPortfolioFiles([]);
+    setPortfolioFileError("");
     setIsFreshmanExempt(false);
     setIsPortfolioErrorShown(false);
     setReplaceTargetFileId(null);
@@ -931,6 +959,8 @@ function ApplyPageContent() {
         setPartAnswers(nextPartAnswers);
         setPortfolioUrl(nextPortfolioUrl);
         setUploadedPortfolioFiles(nextUploadedPortfolioFiles);
+        setFailedPortfolioFiles([]);
+        setPortfolioFileError("");
         setIsFreshmanExempt(false);
         setIsPortfolioErrorShown(false);
         setApplicationId(nextApplicationId);
@@ -1061,7 +1091,7 @@ function ApplyPageContent() {
    * 저장·제출·업로드 작업을 현재 화면의 조회 순번에 묶어 실행합니다.
    * 작업이 무효화되면 진행 표시와 오류 문구를 바꾸지 않습니다. 진행 표시는 재조회가 초기화합니다.
    * @param setIsRunning 작업 진행 표시를 바꾸는 상태 setter
-   * @param failureMessage 작업 실패 시 표시할 문구
+   * @param failureMessage 작업 실패 시 표시할 문구. 파일 업로드 시간 초과이면 전용 안내로 대신합니다.
    * @param write 실제 작업. 응답을 받을 때마다 isCurrent를 확인하고 false면 다음 요청, 상태 변경, 화면 이동 없이 끝내야 합니다.
    */
   const runApplicationWrite = async (
@@ -1083,9 +1113,9 @@ function ApplyPageContent() {
     const execute = async () => {
       try {
         await write(isCurrent);
-      } catch {
+      } catch (error) {
         if (isCurrent()) {
-          setActionErrorMessage(failureMessage);
+          setActionErrorMessage(getUploadErrorMessage(error, failureMessage));
         }
       } finally {
         if (isCurrent()) {
@@ -1276,49 +1306,13 @@ function ApplyPageContent() {
   };
 
   /**
-   * 업로드 파일 선택 시 파일을 현재 지원서 첨부 목록에 반영합니다.
-   * @param event 파일 입력 change 이벤트
+   * 파일을 하나씩 업로드하고 결과를 바로 목록에 반영합니다. 새로 선택한 파일과 실패한 파일의 재시도에 함께 사용합니다.
+   * @param targets 업로드할 파일
    */
-  const onSelectPortfolioFile = async (
-    event: ChangeEvent<HTMLInputElement>,
-  ) => {
-    const selectedFiles = Array.from(event.target.files ?? []);
-    event.target.value = "";
-
-    if (
-      selectedFiles.length === 0 ||
-      !canEditApplication ||
-      isBusy ||
-      (!activeRecruitment && !applicationId)
-    ) {
-      return;
-    }
-
-    if (remainingPortfolioFileSlots <= 0) {
-      setActionMessage("");
-      setActionErrorMessage(
-        "포트폴리오 파일은 최대 3개까지 업로드할 수 있습니다.",
-      );
-      return;
-    }
-
-    if (selectedFiles.length > remainingPortfolioFileSlots) {
-      setActionMessage("");
-      setActionErrorMessage(
-        `포트폴리오 파일은 최대 3개까지 업로드할 수 있습니다. (남은 업로드 가능 수: ${remainingPortfolioFileSlots}개)`,
-      );
-      return;
-    }
-
-    if (selectedFiles.some((file) => !isPdfFile(file))) {
-      setActionMessage("");
-      setActionErrorMessage("PDF 파일만 업로드할 수 있습니다.");
-      return;
-    }
-
+  const uploadPortfolioFiles = async (targets: PortfolioUploadTarget[]) => {
     await runApplicationWrite(
       setIsUploadingFile,
-      "파일 업로드에 실패했습니다. 잠시 후 다시 시도해주세요.",
+      PORTFOLIO_UPLOAD_FAILURE_MESSAGE,
       async (isCurrent) => {
         let targetApplicationId = applicationId;
 
@@ -1338,42 +1332,133 @@ function ApplyPageContent() {
           setApplicationStatus("DRAFT");
         }
 
-        const uploadedFiles: UploadedPortfolioFile[] = [];
-
-        for (const selectedFile of selectedFiles) {
-          const uploaded = await uploadApplicationFile(
-            targetApplicationId,
-            selectedFile,
-          );
-          if (!isCurrent()) {
-            return;
-          }
-          uploadedFiles.push({
-            fileId: uploaded.fileId,
-            originalName: normalizePortfolioFileName(
-              uploaded.fileId,
-              uploaded.originalName ?? selectedFile.name,
-            ),
-          });
-        }
-
-        setUploadedPortfolioFiles((prev) => {
-          const existingFileIds = new Set(prev.map((file) => file.fileId));
-          const uniqueUploadedFiles = uploadedFiles.filter(
-            (file) => !existingFileIds.has(file.fileId),
-          );
-          return [...prev, ...uniqueUploadedFiles];
+        /** 콜백에서도 null이 아님을 보장하는 업로드 대상 지원서 ID입니다. */
+        const uploadApplicationId = targetApplicationId;
+        const uploadedCount = await uploadPortfolioTargets(targets, {
+          upload: (file) => uploadApplicationFile(uploadApplicationId, file),
+          isCurrent,
+          onUploaded: ({ id, file }, uploaded) => {
+            setFailedPortfolioFiles((prev) =>
+              prev.filter((item) => item.id !== id),
+            );
+            setUploadedPortfolioFiles((prev) =>
+              prev.some((item) => item.fileId === uploaded.fileId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      fileId: uploaded.fileId,
+                      originalName: normalizePortfolioFileName(
+                        uploaded.fileId,
+                        uploaded.originalName ?? file.name,
+                      ),
+                    },
+                  ],
+            );
+          },
+          onFailed: ({ id, file }, error) => {
+            const failedFile = {
+              id,
+              file,
+              message: getUploadErrorMessage(error, ""),
+            };
+            setFailedPortfolioFiles((prev) =>
+              prev.some((item) => item.id === id)
+                ? prev.map((item) => (item.id === id ? failedFile : item))
+                : [...prev, failedFile],
+            );
+          },
         });
+
+        // 중단했거나 모두 실패했으면 완료 안내를 표시하지 않습니다.
+        if (!uploadedCount) {
+          return;
+        }
 
         const nextCount = Math.min(
           MAX_PORTFOLIO_FILES,
-          portfolioFileCount + uploadedFiles.length,
+          portfolioFileCount + uploadedCount,
         );
         setActionMessage(
-          `${uploadedFiles.length}개 파일 업로드 완료 (${nextCount}/${MAX_PORTFOLIO_FILES})`,
+          `${uploadedCount}개 파일 업로드 완료 (${nextCount}/${MAX_PORTFOLIO_FILES})`,
         );
       },
     );
+  };
+
+  /**
+   * 선택한 파일을 검증하고, 통과한 파일만 현재 지원서에 업로드합니다.
+   * @param event 파일 입력 change 이벤트
+   */
+  const onSelectPortfolioFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    event.target.value = "";
+
+    if (
+      selectedFiles.length === 0 ||
+      !canEditApplication ||
+      isBusy ||
+      (!activeRecruitment && !applicationId)
+    ) {
+      return;
+    }
+
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      selectedFiles,
+      PORTFOLIO_UPLOAD_RULE,
+    );
+    setActionMessage("");
+    setActionErrorMessage("");
+    setPortfolioFileError(errorMessage);
+
+    if (acceptedFiles.length === 0) {
+      return;
+    }
+
+    if (remainingPortfolioFileSlots <= 0) {
+      setActionErrorMessage(
+        "포트폴리오 파일은 최대 3개까지 업로드할 수 있습니다.",
+      );
+      return;
+    }
+
+    if (acceptedFiles.length > remainingPortfolioFileSlots) {
+      setActionErrorMessage(
+        `포트폴리오 파일은 최대 3개까지 업로드할 수 있습니다. (남은 업로드 가능 수: ${remainingPortfolioFileSlots}개)`,
+      );
+      return;
+    }
+
+    await uploadPortfolioFiles(createPortfolioUploadTargets(acceptedFiles));
+  };
+
+  /**
+   * 실패한 파일만 다시 업로드합니다. 다시 실패한 파일은 목록에 남습니다.
+   * @param targets 다시 시도할 실패 파일
+   */
+  const handleRetryPortfolioFiles = async (
+    targets: FailedPortfolioUpload[],
+  ) => {
+    if (!canEditApplication || isBusy) {
+      return;
+    }
+
+    setPortfolioFileError("");
+    await uploadPortfolioFiles(targets);
+  };
+
+  /**
+   * 실패한 파일을 다시 시도하지 않고 목록에서 제거합니다.
+   * @param id 제거할 실패 파일의 화면용 ID
+   */
+  const handleRemoveFailedPortfolioFile = (id: string) => {
+    if (!canEditApplication || isBusy) {
+      return;
+    }
+
+    setFailedPortfolioFiles((prev) => prev.filter((item) => item.id !== id));
   };
 
   /**
@@ -1409,7 +1494,8 @@ function ApplyPageContent() {
   };
 
   /**
-   * 선택한 파일을 업로드해 기존 첨부 파일을 교체합니다.
+   * 선택한 파일을 검증한 뒤 업로드해 기존 첨부 파일을 교체합니다. 실패하면 기존 파일을 그대로 유지합니다.
+   * @param event 교체용 파일 입력 change 이벤트
    */
   const onReplacePortfolioFile = async (
     event: ChangeEvent<HTMLInputElement>,
@@ -1431,9 +1517,14 @@ function ApplyPageContent() {
       return;
     }
 
-    if (!isPdfFile(selectedFile)) {
+    const { errorMessage } = validateUploadFiles(
+      [selectedFile],
+      PORTFOLIO_UPLOAD_RULE,
+    );
+    setPortfolioFileError(errorMessage);
+    if (errorMessage) {
       setActionMessage("");
-      setActionErrorMessage("PDF 파일만 업로드할 수 있습니다.");
+      setActionErrorMessage("");
       setReplaceTargetFileId(null);
       return;
     }
@@ -1835,7 +1926,7 @@ function ApplyPageContent() {
                   type="file"
                   className="hidden"
                   onChange={onSelectPortfolioFile}
-                  accept=".pdf,application/pdf"
+                  accept={PORTFOLIO_UPLOAD_RULE.accept}
                   multiple
                   disabled={isPortfolioUploadDisabled}
                 />
@@ -1843,6 +1934,14 @@ function ApplyPageContent() {
               <p className="text-[11px] text-gray-4 lg:text-[12px]">
                 {portfolioUploadGuideText}
               </p>
+              {portfolioFileError && (
+                <p
+                  role="alert"
+                  className="break-words text-[12px] text-[#ff9ea8] lg:text-[16px]"
+                >
+                  {portfolioFileError}
+                </p>
+              )}
               {uploadedPortfolioFiles.length > 0 ? (
                 <ul className="mt-2 space-y-2 text-[11px] text-[#D9DEEA] lg:text-[12px]">
                   {uploadedPortfolioFiles.map((file, index) => (
@@ -1877,10 +1976,75 @@ function ApplyPageContent() {
                   ))}
                 </ul>
               ) : null}
+              {failedPortfolioFiles.length > 0 && (
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p
+                      role="alert"
+                      className="break-keep text-[12px] text-[#ff9ea8] lg:text-[16px]"
+                    >
+                      {portfolioFileCount > 0
+                        ? PORTFOLIO_PARTIAL_FAILURE_MESSAGE
+                        : PORTFOLIO_UPLOAD_FAILURE_MESSAGE}
+                    </p>
+                    {failedPortfolioFiles.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleRetryPortfolioFiles(failedPortfolioFiles)
+                        }
+                        disabled={!canEditApplication || isBusy}
+                        className="shrink-0 rounded-[4px] border border-main-1 px-2 py-1 text-[10px] font-medium text-main-1 disabled:cursor-not-allowed disabled:opacity-60 hover:bg-white-1 cursor-pointer lg:text-[11px]"
+                      >
+                        실패 파일 다시 시도
+                      </button>
+                    )}
+                  </div>
+                  <ul className="space-y-2 text-[11px] text-[#D9DEEA] lg:text-[12px]">
+                    {failedPortfolioFiles.map((failedFile) => (
+                      <li
+                        key={failedFile.id}
+                        className="flex items-center justify-between gap-2 rounded-[8px] border border-[#FF8A8A]/60 bg-[#596074]/45 px-2.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate">{failedFile.file.name}</p>
+                          {failedFile.message && (
+                            <p className="mt-1 break-keep text-[#ff9ea8]">
+                              {failedFile.message}
+                            </p>
+                          )}
+                        </div>
+                        <div className="shrink-0 space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRetryPortfolioFiles([failedFile])
+                            }
+                            disabled={!canEditApplication || isBusy}
+                            className="rounded-[4px] border border-main-1 px-2 py-1 text-[10px] font-medium text-main-1 disabled:cursor-not-allowed disabled:opacity-60 hover:bg-white-1 cursor-pointer lg:text-[11px]"
+                          >
+                            다시 시도
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRemoveFailedPortfolioFile(failedFile.id)
+                            }
+                            disabled={!canEditApplication || isBusy}
+                            className="rounded-[4px] border border-[#FF8A8A] px-2 py-1 text-[10px] font-medium text-[#FF8A8A] disabled:cursor-not-allowed disabled:opacity-60 hover:bg-white-1 cursor-pointer lg:text-[11px]"
+                          >
+                            제거
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <input
                 ref={replaceFileInputRef}
                 type="file"
-                accept=".pdf,application/pdf"
+                accept={PORTFOLIO_UPLOAD_RULE.accept}
                 className="hidden"
                 onChange={onReplacePortfolioFile}
                 disabled={!canEditApplication || isBusy}

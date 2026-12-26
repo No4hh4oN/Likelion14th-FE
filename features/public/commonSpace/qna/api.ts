@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/axios";
+import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import {
   buildCommonSpaceQnaListParams,
   mapQuestionPartIdToQnaApiPart,
@@ -119,6 +119,7 @@ export async function uploadCommonSpaceQnaFiles(
     createCommonSpaceQnaFilesFormData(files),
     {
       params: answerId ? { answerId } : undefined,
+      timeout: UPLOAD_TIMEOUT_MS,
     },
   );
 

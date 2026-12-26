@@ -9,6 +9,11 @@ import {
   verifyEmailCode,
 } from "@/features/public/api";
 import {
+  getUploadErrorMessage,
+  IMAGE_UPLOAD_RULE,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
+import {
   getMyProfile,
   updateMyProfile,
   updateMyProfileImage,
@@ -61,6 +66,8 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
   const [ssoLoginId, setSsoLoginId] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [selectedPhotoFile, setSelectedPhotoFile] = useState<File | null>(null);
+  /** 선택한 프로필 사진을 사용할 수 없는 이유입니다. 사진 수정 버튼 아래에 표시합니다. */
+  const [photoError, setPhotoError] = useState("");
   const [baselineProfile, setBaselineProfile] = useState<BaselineProfile>({
     email: "",
     phone: "",
@@ -163,11 +170,25 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
     fileInputRef.current?.click();
   };
 
+  /**
+   * 선택한 프로필 사진을 검증하고 미리보기에 반영합니다. 사용할 수 없는 파일이면 이전 사진을 유지합니다.
+   *
+   * @param event 파일 입력 change 이벤트
+   */
   const handlePhotoChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
     event.target.value = "";
 
     if (!file) {
+      return;
+    }
+
+    const { errorMessage: fileError } = validateUploadFiles(
+      [file],
+      IMAGE_UPLOAD_RULE,
+    );
+    setPhotoError(fileError);
+    if (fileError) {
       return;
     }
 
@@ -394,7 +415,10 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
       setMessage("내 정보가 수정되었습니다.");
     } catch (error) {
       setErrorMessage(
-        getApiErrorMessage(error, "내 정보 수정에 실패했습니다."),
+        getUploadErrorMessage(
+          error,
+          getApiErrorMessage(error, "내 정보 수정에 실패했습니다."),
+        ),
       );
     } finally {
       setIsSaving(false);
@@ -473,11 +497,19 @@ export default function EditSection({ user, onBack }: EditSectionProps) {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_UPLOAD_RULE.accept}
             className="hidden"
             onChange={handlePhotoChange}
           />
         </div>
+        {photoError ? (
+          <p
+            role="alert"
+            className="mt-2 break-words text-center text-[12px] text-[#ff9ea8]"
+          >
+            {photoError}
+          </p>
+        ) : null}
 
         <p className="mt-4 text-center text-[24px] font-semibold lg:text-[28px]">
           {user.name}님

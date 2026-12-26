@@ -1,4 +1,4 @@
-﻿import { apiClient } from "@/lib/axios";
+﻿import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import { normalizeUploadFileForMultipart } from "@/lib/uploadFile";
 import type {
   AttendanceItem,
@@ -37,19 +37,38 @@ export async function getProjectDetail(projectId: number): Promise<ProjectDetail
   return response.data;
 }
 
+/**
+ * 과제를 생성하고 첨부파일을 함께 업로드합니다.
+ *
+ * @param request 과제 생성 정보
+ * @param files 과제에 첨부할 파일
+ * @returns 서버가 보낸 처리 결과 문구
+ */
 export async function createProject(request: unknown, files: File[] = []): Promise<string> {
   const payload = toMultipartFormData(request, files);
-  const response = await apiClient.post<string>("/projects", payload);
+  const response = await apiClient.post<string>("/projects", payload, {
+    timeout: UPLOAD_TIMEOUT_MS,
+  });
   return response.data;
 }
 
+/**
+ * 과제를 수정하고 추가 첨부파일을 함께 업로드합니다.
+ *
+ * @param projectId 수정할 과제 ID
+ * @param request 과제 수정 정보
+ * @param files 추가할 첨부파일
+ * @returns 서버가 보낸 처리 결과 문구
+ */
 export async function updateProject(
   projectId: number,
   request: unknown,
   files: File[] = [],
 ): Promise<string> {
   const payload = toMultipartFormData(request, files);
-  const response = await apiClient.put<string>(`/projects/${projectId}`, payload);
+  const response = await apiClient.put<string>(`/projects/${projectId}`, payload, {
+    timeout: UPLOAD_TIMEOUT_MS,
+  });
   return response.data;
 }
 
@@ -58,23 +77,43 @@ export async function deleteProject(projectId: number): Promise<string> {
   return response.data;
 }
 
+/**
+ * 과제 제출물과 첨부파일을 업로드합니다.
+ *
+ * @param projectId 제출할 과제 ID
+ * @param request 제출 정보
+ * @param files 제출할 파일
+ * @returns 서버가 보낸 처리 결과 문구
+ */
 export async function submitProject(
   projectId: number,
   request: unknown,
   files: File[] = [],
 ): Promise<string> {
   const payload = toMultipartFormData(request, files);
-  const response = await apiClient.post<string>(`/projects/${projectId}/submit`, payload);
+  const response = await apiClient.post<string>(`/projects/${projectId}/submit`, payload, {
+    timeout: UPLOAD_TIMEOUT_MS,
+  });
   return response.data;
 }
 
+/**
+ * 이미 제출한 과제의 내용과 첨부파일을 교체합니다.
+ *
+ * @param projectId 제출물을 수정할 과제 ID
+ * @param request 수정할 제출 정보
+ * @param files 다시 제출할 파일
+ * @returns 서버가 보낸 처리 결과 문구
+ */
 export async function updateProjectSubmission(
   projectId: number,
   request: unknown,
   files: File[] = [],
 ): Promise<string> {
   const payload = toMultipartFormData(request, files);
-  const response = await apiClient.put<string>(`/projects/${projectId}/submit`, payload);
+  const response = await apiClient.put<string>(`/projects/${projectId}/submit`, payload, {
+    timeout: UPLOAD_TIMEOUT_MS,
+  });
   return response.data;
 }
 

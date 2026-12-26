@@ -15,6 +15,11 @@ import {
   verifyEmailCode,
 } from "@/features/public/api";
 import type { RegisterEnrollment } from "@/features/public/type";
+import {
+  getUploadErrorMessage,
+  IMAGE_UPLOAD_RULE,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
 
 /** 회원가입 화면의 입력값입니다. 재적 상태는 API 허용값만 보관합니다. */
 type FormState = {
@@ -97,8 +102,8 @@ const SIGNUP_FAILURE_MESSAGE =
 /**
  * 가입 실패 시 표시할 문구를 서버 메시지 우선으로 결정합니다.
  *
- * @param error 가입 요청 중 발생한 예외
- * @returns 서버가 보낸 메시지, 없으면 기본 안내
+ * @param error 프로필 이미지 업로드나 가입 요청 중 발생한 예외
+ * @returns 서버가 보낸 메시지, 이미지 업로드 시간 초과 안내, 기본 안내 순으로 해당하는 문구
  */
 function getSignupErrorMessage(error: unknown): string {
   if (isAxiosError<{ message?: unknown } | null>(error)) {
@@ -108,7 +113,7 @@ function getSignupErrorMessage(error: unknown): string {
     }
   }
 
-  return SIGNUP_FAILURE_MESSAGE;
+  return getUploadErrorMessage(error, SIGNUP_FAILURE_MESSAGE);
 }
 
 export default function SignupPageFeature() {
@@ -116,6 +121,8 @@ export default function SignupPageFeature() {
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [profileImage, setProfileImage] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  /** 선택한 프로필 이미지를 사용할 수 없는 이유입니다. 이미지 선택 버튼 아래에 표시합니다. */
+  const [profileImageError, setProfileImageError] = useState("");
   const [loginIdAvailable, setLoginIdAvailable] = useState<boolean | null>(
     null,
   );
@@ -196,8 +203,23 @@ export default function SignupPageFeature() {
       ? "다시 발송"
       : "인증번호 전송";
 
+  /**
+   * 선택한 프로필 이미지를 검증하고 미리보기에 반영합니다. 사용할 수 없는 파일이면 이전 이미지를 유지합니다.
+   *
+   * @param event 파일 입력 change 이벤트
+   */
   const handleProfileImageChange = (event: ChangeEvent<HTMLInputElement>) => {
     const nextFile = event.target.files?.[0] ?? null;
+    const { errorMessage: imageError } = validateUploadFiles(
+      nextFile ? [nextFile] : [],
+      IMAGE_UPLOAD_RULE,
+    );
+    setProfileImageError(imageError);
+    if (imageError) {
+      event.target.value = "";
+      return;
+    }
+
     setProfileImage(nextFile);
 
     if (!nextFile) {
@@ -411,11 +433,19 @@ export default function SignupPageFeature() {
               이미지 선택
               <input
                 type="file"
-                accept="image/*"
+                accept={IMAGE_UPLOAD_RULE.accept}
                 onChange={handleProfileImageChange}
                 className="hidden"
               />
             </label>
+            {profileImageError ? (
+              <p
+                role="alert"
+                className="mt-2 w-full break-words text-center text-xs text-[#ff7b7b]"
+              >
+                {profileImageError}
+              </p>
+            ) : null}
           </div>
 
           <div className="min-w-0 flex-1 space-y-3">

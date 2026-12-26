@@ -2,14 +2,24 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  getUploadErrorMessage,
+  validateUploadFiles,
+  type UploadRule,
+} from "@/lib/uploadValidation";
 import type { AssignmentSubmittedFile } from "../types";
 import type { CommonSpaceAssignmentSubmissionRequest } from "../assignments/types";
 import { normalizeCommonSpaceAssetUrl } from "../url";
 
 /**
+ * 과제 제출 파일의 허용 기준이다. 모든 형식을 받으므로 용량만 제한한다.
+ */
+const ASSIGNMENT_UPLOAD_RULE: UploadRule = { maxSizeMb: 100 };
+
+/**
  * 업로드 가능 용량 안내 문구다.
  */
-const ASSIGNMENT_SUBMIT_MAX_SIZE_MESSAGE = "최대 100MB까지 업로드 가능합니다.";
+const ASSIGNMENT_SUBMIT_MAX_SIZE_MESSAGE = `최대 ${ASSIGNMENT_UPLOAD_RULE.maxSizeMb}MB까지 업로드 가능합니다.`;
 
 /**
  * AssignmentSubmitDialog 컴포넌트가 받을 props다.
@@ -146,7 +156,7 @@ export default function AssignmentSubmitDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   /**
-   * 제출 실패 시 사용자에게 보여줄 오류 메시지다.
+   * 파일 선택이나 제출에 문제가 있을 때 사용자에게 보여줄 오류 메시지다.
    */
   const [submitErrorMessage, setSubmitErrorMessage] = useState("");
 
@@ -207,13 +217,16 @@ export default function AssignmentSubmitDialog({
   }
 
   /**
-   * 사용자가 선택한 새 파일 목록을 상태에 누적한다.
+   * 사용자가 선택한 파일 중 허용 기준을 통과한 파일만 상태에 누적하고, 제외한 파일은 안내한다.
    */
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const nextSelectedFiles = Array.from(event.target.files ?? []);
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      Array.from(event.target.files ?? []),
+      ASSIGNMENT_UPLOAD_RULE,
+    );
 
     setNewFiles((previousFiles) => {
-      const deduplicatedNewFiles = nextSelectedFiles.filter(
+      const deduplicatedNewFiles = acceptedFiles.filter(
         (nextFile) =>
           !previousFiles.some((previousFile) =>
             isSameSelectedFile(previousFile, nextFile),
@@ -223,7 +236,7 @@ export default function AssignmentSubmitDialog({
       return [...previousFiles, ...deduplicatedNewFiles];
     });
 
-    setSubmitErrorMessage("");
+    setSubmitErrorMessage(errorMessage);
     event.target.value = "";
   }
 
@@ -280,8 +293,13 @@ export default function AssignmentSubmitDialog({
       });
 
       handleClose(true);
-    } catch {
-      setSubmitErrorMessage("과제 제출에 실패했습니다. 다시 시도해 주세요.");
+    } catch (error) {
+      setSubmitErrorMessage(
+        getUploadErrorMessage(
+          error,
+          "과제 제출에 실패했습니다. 다시 시도해 주세요.",
+        ),
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -407,7 +425,10 @@ export default function AssignmentSubmitDialog({
               {ASSIGNMENT_SUBMIT_MAX_SIZE_MESSAGE}
             </p>
             {submitErrorMessage ? (
-              <p className="mt-3 text-[13px] font-medium text-red-1">
+              <p
+                role="alert"
+                className="mt-3 break-words text-[13px] font-medium text-red-1"
+              >
                 {submitErrorMessage}
               </p>
             ) : null}

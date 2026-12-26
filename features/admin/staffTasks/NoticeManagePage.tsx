@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  DEFAULT_UPLOAD_RULE,
+  getUploadErrorMessage,
+  syncFileInput,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
+import {
   createAdminNotice,
   getAdminNotices,
   uploadAdminNoticeFiles,
@@ -57,6 +63,8 @@ export default function NoticeManagePage() {
    * 생성 시 함께 업로드할 첨부파일 목록이다.
    */
   const [createFiles, setCreateFiles] = useState<File[]>([]);
+  /** 첨부할 수 없어 제외한 파일의 안내입니다. 파일 입력 아래에 표시합니다. */
+  const [createFileError, setCreateFileError] = useState("");
   const [createPinned, setCreatePinned] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
@@ -93,10 +101,16 @@ export default function NoticeManagePage() {
   );
 
   /**
-   * 생성 폼 파일 선택을 반영한다.
+   * 생성 폼에서 선택한 파일을 검증하고, 첨부할 수 있는 파일만 폼과 파일 입력에 남긴다.
    */
   const handleCreateFilesChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setCreateFiles(Array.from(event.target.files ?? []));
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      Array.from(event.target.files ?? []),
+      DEFAULT_UPLOAD_RULE,
+    );
+    if (errorMessage) syncFileInput(event.target, acceptedFiles);
+    setCreateFiles(acceptedFiles);
+    setCreateFileError(errorMessage);
   }, []);
 
   /**
@@ -106,6 +120,12 @@ export default function NoticeManagePage() {
     setCreateFiles((prev) => prev.filter((_, index) => index !== fileIndex));
   }, []);
 
+  /**
+   * 공지를 생성한 뒤 첨부파일을 업로드합니다.
+   * 첨부만 실패하면 이미 생성된 공지를 다시 만들지 않도록 상세 페이지에서 업로드하라고 안내합니다.
+   *
+   * @param event 생성 폼 제출 이벤트
+   */
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canCreate || isCreating) return;
@@ -128,8 +148,12 @@ export default function NoticeManagePage() {
         try {
           const uploadResult = await uploadAdminNoticeFiles(response.noticeId, createFiles);
           nextMessage = `${nextMessage} / ${uploadResult}`;
-        } catch {
-          nextMessage = `${nextMessage} / 첨부파일 업로드에 실패했습니다. 상세 페이지에서 다시 업로드해 주세요.`;
+        } catch (uploadError) {
+          const uploadErrorMessage = getUploadErrorMessage(
+            uploadError,
+            "첨부파일 업로드에 실패했습니다.",
+          );
+          nextMessage = `${nextMessage} / ${uploadErrorMessage} 상세 페이지에서 다시 업로드해 주세요.`;
         }
       }
 
@@ -138,6 +162,7 @@ export default function NoticeManagePage() {
       setContent("");
       setCreatePinned(false);
       setCreateFiles([]);
+      setCreateFileError("");
       if (createFileInputRef.current) {
         createFileInputRef.current.value = "";
       }
@@ -220,6 +245,11 @@ export default function NoticeManagePage() {
               onChange={handleCreateFilesChange}
               className="mt-2 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
             />
+            {createFileError && (
+              <p role="alert" className="mt-2 break-words text-sm text-[#ff9ea8]">
+                {createFileError}
+              </p>
+            )}
             {createFiles.length > 0 ? (
               <ul className="mt-3 space-y-2 text-sm text-gray-2">
                 {createFiles.map((file, index) => (

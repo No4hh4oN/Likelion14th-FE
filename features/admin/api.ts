@@ -1,4 +1,4 @@
-﻿import { apiClient } from "@/lib/axios";
+﻿import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import type {
   AdminApplicationDetailResponse,
   AdminApplicationListQuery,
@@ -264,6 +264,14 @@ export async function createAdminNotice(
   return response.data;
 }
 
+/**
+ * 공지 내용을 수정하고 새 첨부파일을 함께 업로드합니다.
+ *
+ * @param noticeId 수정할 공지 ID
+ * @param query 수정할 공지 내용
+ * @param files 추가할 첨부파일
+ * @returns 수정한 공지의 처리 결과
+ */
 export async function updateAdminNotice(
   noticeId: number,
   query: {
@@ -283,7 +291,7 @@ export async function updateAdminNotice(
   const response = await apiClient.put<UpsertAdminNoticeResponse>(
     `/notice/${noticeId}`,
     formData,
-    { params: query },
+    { params: query, timeout: UPLOAD_TIMEOUT_MS },
   );
   return response.data;
 }
@@ -298,6 +306,13 @@ export async function restoreAdminNotice(noticeId: number): Promise<string> {
   return response.data;
 }
 
+/**
+ * 이미 등록된 공지에 첨부파일을 추가합니다.
+ *
+ * @param noticeId 첨부할 공지 ID
+ * @param files 추가할 첨부파일
+ * @returns 서버가 보낸 처리 결과 문구
+ */
 export async function uploadAdminNoticeFiles(
   noticeId: number,
   files: File[],
@@ -310,6 +325,7 @@ export async function uploadAdminNoticeFiles(
   const response = await apiClient.post<string>(
     `/notice/${noticeId}/files`,
     formData,
+    { timeout: UPLOAD_TIMEOUT_MS },
   );
   return response.data;
 }

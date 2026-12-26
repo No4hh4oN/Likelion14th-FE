@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/axios";
+import { apiClient, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import type { CommonSpaceNoticeCreateCommentApiResponse } from "../notices/types";
 import {
   buildCommonSpaceMaterialListParams,
@@ -69,6 +69,7 @@ export async function createCommonSpaceMaterialComment(
       params: {
         content: payload.content,
       },
+      timeout: UPLOAD_TIMEOUT_MS,
     },
   );
 

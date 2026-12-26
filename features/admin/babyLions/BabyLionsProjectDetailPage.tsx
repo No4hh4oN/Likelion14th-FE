@@ -2,7 +2,13 @@
 
 import { isAxiosError } from "axios";
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DEFAULT_UPLOAD_RULE,
+  getUploadErrorMessage,
+  syncFileInput,
+  validateUploadFiles,
+} from "@/lib/uploadValidation";
 import BabyLionsShell from "./BabyLionsShell";
 import {
   deleteProject,
@@ -117,6 +123,8 @@ export default function BabyLionsProjectDetailPage({
   const [editFiles, setEditFiles] = useState<File[]>([]);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  /** 첨부할 수 없어 제외한 파일의 안내입니다. 파일 입력 아래에 표시합니다. */
+  const [fileError, setFileError] = useState("");
   /** 저장 요청 전에 발견한 입력 오류입니다. API 오류와 구분해 저장 버튼 옆에 표시합니다. */
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
@@ -178,6 +186,7 @@ export default function BabyLionsProjectDetailPage({
         deleteFileIds: [],
       });
       setEditFiles([]);
+      setFileError("");
       setFormError("");
     } catch (loadError) {
       setError(
@@ -202,6 +211,21 @@ export default function BabyLionsProjectDetailPage({
       editForm.endDate.length > 0
     );
   }, [editForm]);
+
+  /**
+   * 추가할 첨부파일을 검증하고, 첨부할 수 있는 파일만 폼과 파일 입력에 남깁니다.
+   *
+   * @param event 파일 입력 change 이벤트
+   */
+  const handleEditFilesChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const { acceptedFiles, errorMessage } = validateUploadFiles(
+      fileListToArray(event.target.files),
+      DEFAULT_UPLOAD_RULE,
+    );
+    if (errorMessage) syncFileInput(event.target, acceptedFiles);
+    setEditFiles(acceptedFiles);
+    setFileError(errorMessage);
+  };
 
   /**
    * 과제 수정 내용을 저장합니다.
@@ -233,8 +257,8 @@ export default function BabyLionsProjectDetailPage({
       const responseMessage = await updateProject(projectId, request, editFiles);
       setMessage(responseMessage || "과제를 수정했습니다.");
       await loadDetail();
-    } catch {
-      setError("과제 수정에 실패했습니다.");
+    } catch (updateError) {
+      setError(getUploadErrorMessage(updateError, "과제 수정에 실패했습니다."));
     } finally {
       setIsUpdating(false);
     }
@@ -446,9 +470,14 @@ export default function BabyLionsProjectDetailPage({
             <input
               type="file"
               multiple
-              onChange={(event) => setEditFiles(fileListToArray(event.target.files))}
+              onChange={handleEditFilesChange}
               className="mt-1 block w-full text-sm text-gray-3 file:mr-3 file:rounded-md file:border-0 file:bg-main-1 file:px-3 file:py-2 file:text-white"
             />
+            {fileError && (
+              <p role="alert" className="mt-2 break-words text-sm text-[#ff9ea8]">
+                {fileError}
+              </p>
+            )}
 
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button

@@ -1,4 +1,4 @@
-import { apiClient, clearAccessToken } from "@/lib/axios";
+import { apiClient, clearAccessToken, UPLOAD_TIMEOUT_MS } from "@/lib/axios";
 import type {
   ApplicationHistoryApiResponse,
   CalendarListResponse,
@@ -90,6 +90,7 @@ export async function updateMyProfileImage(
       headers: {
         "Content-Type": "multipart/form-data",
       },
+      timeout: UPLOAD_TIMEOUT_MS,
     },
   );
   return response.data;
