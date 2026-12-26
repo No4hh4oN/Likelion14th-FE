@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { AxiosError, type InternalAxiosRequestConfig } from "axios";
 import { act, createElement } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -120,15 +121,19 @@ async function run(action: () => unknown = () => {}) {
 /** 지원서 화면을 렌더링하고 초기 조회를 반영합니다. */
 const renderPage = () => run(() => root.render(createElement(ApplyPage)));
 
-/** 저장된 토큰을 바꾸고 화면에 알립니다. */
-async function changeToken(token: string | null, eventName = AUTH_CHANGED_EVENT) {
+/** 저장된 토큰을 바꾸고 화면에 바로 알립니다. 이어지는 비동기 처리는 기다리지 않습니다. */
+function dispatchToken(token: string | null, eventName = AUTH_CHANGED_EVENT) {
   if (token === null) {
     localStorage.removeItem("accessToken");
   } else {
     localStorage.setItem("accessToken", token);
   }
-  await run(() => window.dispatchEvent(new Event(eventName)));
+  window.dispatchEvent(new Event(eventName));
 }
+
+/** 저장된 토큰을 바꾸고 이어지는 재조회까지 반영합니다. */
+const changeToken = (...args: Parameters<typeof dispatchToken>) =>
+  run(() => dispatchToken(...args));
 
 /** 화면에 표시된 문자열입니다. */
 const getText = () => container.textContent ?? "";
@@ -177,12 +182,15 @@ const getFileInputs = () => [
   ...container.querySelectorAll<HTMLInputElement>('input[type="file"]'),
 ];
 
-/** 파일 입력에서 파일을 선택합니다. */
+/** 파일 입력의 change 핸들러를 바로 실행합니다. 이어지는 업로드는 기다리지 않습니다. */
+function dispatchFiles(input: HTMLInputElement, files: File[]) {
+  Object.defineProperty(input, "files", { value: files, configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/** 파일 입력에서 파일을 선택하고 이어지는 업로드까지 반영합니다. */
 const selectFiles = (input: HTMLInputElement, files: File[]) =>
-  run(() => {
-    Object.defineProperty(input, "files", { value: files, configurable: true });
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  run(() => dispatchFiles(input, files));
 
 /** 내용이 있는 PDF 파일을 만듭니다. */
 const createPdf = (name: string) =>
@@ -889,6 +897,62 @@ describe("포트폴리오 파일", () => {
     expect(getText()).toContain("포트폴리오 파일을 선택해 주세요.");
     expect(getText()).not.toMatch(/[abc]\.pdf/);
     expect(getButton("지원서 임시 저장하기").disabled).toBe(false);
+  });
+
+  describe.each([
+    ["로그아웃", () => dispatchToken(null)],
+    ["계정 전환", () => dispatchToken(createToken({ loginId: "lee" }))],
+    ["다른 탭의 계정 전환", () => dispatchToken(createToken({ loginId: "lee" }), "storage")],
+    ["언마운트", () => flushSync(() => root.render(null))],
+  ])("업로드 직전 %s", (_name, invalidate) => {
+    /** 업로드를 요청할 때마다 이미 무효화된 화면이었는지 기록합니다. */
+    let uploads: boolean[];
+    /** 화면을 무효화했는지 여부입니다. */
+    let isInvalidated: boolean;
+    /** 화면을 무효화하고, 이후의 업로드 요청을 구분하도록 표시합니다. */
+    const invalidateScreen = () => {
+      invalidate();
+      isInvalidated = true;
+    };
+
+    beforeEach(() => {
+      uploads = [];
+      isInvalidated = false;
+      vi.mocked(uploadApplicationFile).mockImplementation(async (_id, file) => {
+        uploads.push(isInvalidated);
+        return { fileId: 900, originalName: file.name, size: 1 };
+      });
+    });
+
+    it.each([
+      ["추가", 0],
+      ["교체", 1],
+    ])("파일 %s를 이전 지원서로 보내지 않는다", async (action, inputIndex) => {
+      mockApplication();
+      await renderPage();
+      if (action === "교체") await click("교체");
+      await run(() => {
+        dispatchFiles(getFileInputs()[inputIndex], [createPdf("a.pdf")]);
+        invalidateScreen();
+      });
+      expect(uploads).not.toContain(true);
+    });
+
+    it("방금 생성한 이전 지원서로 파일을 보내지 않는다", async () => {
+      /** 완료 시점을 직접 정하는 지원서 생성 응답입니다. */
+      const created = createDeferred<{ applicationId: number }>();
+      vi.mocked(createApplicationDraft).mockReturnValueOnce(created.promise);
+      await renderPage();
+      await selectFiles(getFileInputs()[0], [createPdf("a.pdf")]);
+      await run(async () => {
+        created.resolve({ applicationId: 50 });
+        // 화면이 생성 응답을 확인한 직후, 업로드를 시작하기 전에 무효화합니다.
+        await Promise.resolve();
+        invalidateScreen();
+      });
+      expect(createApplicationDraft).toHaveBeenCalledTimes(1);
+      expect(uploads).not.toContain(true);
+    });
   });
 });
 

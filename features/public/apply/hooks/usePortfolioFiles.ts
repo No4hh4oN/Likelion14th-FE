@@ -75,6 +75,7 @@ export function usePortfolioFiles(
 
   /**
    * 파일을 연결할 지원서 ID를 확인하고, 없으면 현재 입력값으로 지원서를 먼저 생성합니다.
+   * 결과를 기다리는 사이에 무효화될 수 있으므로, 호출자는 반환값을 쓰기 전에 isCurrent를 다시 확인해야 합니다.
    *
    * @param isCurrent 작업을 시작한 화면이 유지되는지 확인하는 함수
    * @returns 업로드 대상 지원서 ID. 생성하는 동안 화면이나 계정이 바뀌었으면 null
@@ -111,7 +112,8 @@ export function usePortfolioFiles(
     runWrite("upload", PORTFOLIO_UPLOAD_FAILURE_MESSAGE, async (isCurrent) => {
       /** 파일을 연결할 지원서 ID입니다. */
       const targetApplicationId = await ensureApplicationId(isCurrent);
-      if (targetApplicationId === null) {
+      // ID를 돌려받는 사이에도 화면이나 계정이 바뀔 수 있어, 업로드 직전에 다시 확인합니다.
+      if (targetApplicationId === null || !isCurrent()) {
         return;
       }
 
@@ -300,7 +302,8 @@ export function usePortfolioFiles(
       async (isCurrent) => {
         /** 파일을 연결할 지원서 ID입니다. */
         const targetApplicationId = await ensureApplicationId(isCurrent);
-        if (targetApplicationId === null) {
+        // ID를 돌려받는 사이에도 화면이나 계정이 바뀔 수 있어, 업로드 직전에 다시 확인합니다.
+        if (targetApplicationId === null || !isCurrent()) {
           return;
         }
 
