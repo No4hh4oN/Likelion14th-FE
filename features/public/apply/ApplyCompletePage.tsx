@@ -3,15 +3,89 @@
 import Image from "next/image";
 import Link from "next/link";
 import { isAxiosError } from "axios";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { buildAuthRedirectUrl, isLoginRequired } from "@/lib/authRedirect";
+import { getAccessToken, subscribeAuthChange } from "@/lib/axios";
 import { deleteApplication, getApplications } from "./api";
 
+/**
+ * URL 쿼리의 지원서 ID를 검증합니다.
+ *
+ * @param value URLSearchParams에서 읽은 원본 지원서 ID
+ * @returns 양의 정수이면 지원서 ID, 값이 없거나 형식이 다르면 null
+ */
+function parseApplicationId(value: string | null): number | null {
+  if (!value || !/^\d+$/.test(value)) {
+    return null;
+  }
+
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** 제출 완료 내용을 보여줄 수 없을 때 표시할 안내 문구와 이동 버튼입니다. */
+type ApplyCompleteNoticeProps = {
+  title: string;
+  description: string;
+  /** 사용자가 이어서 이동할 링크 버튼입니다. */
+  children: ReactNode;
+};
+
+/** 제출 완료 내용 대신 로그인 필요 상태나 잘못된 접근을 안내하는 화면입니다. */
+function ApplyCompleteNotice({
+  title,
+  description,
+  children,
+}: ApplyCompleteNoticeProps) {
+  return (
+    <section className="min-h-screen bg-background px-4 pt-28 text-white lg:px-6">
+      <div className="mx-auto w-full max-w-[980px] break-keep rounded-[16px] bg-surface px-8 py-12 text-center">
+        <h1 className="text-[24px] font-bold text-main-3 lg:text-[44px]">
+          {title}
+        </h1>
+        <p className="mt-4 text-[16px] text-white/80 lg:text-[24px]">
+          {description}
+        </p>
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          {children}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 안내 화면에서 가장 먼저 권하는 이동 버튼의 스타일입니다. */
+const NOTICE_PRIMARY_LINK_CLASS =
+  "inline-flex h-[56px] items-center justify-center rounded-full bg-main-1 px-8 text-[18px] font-semibold text-white";
+/** 안내 화면에서 보조로 제공하는 이동 버튼의 스타일입니다. */
+const NOTICE_SECONDARY_LINK_CLASS =
+  "inline-flex h-[56px] items-center justify-center rounded-full bg-gray-5 px-8 text-[18px] font-semibold text-surface";
+
+/**
+ * 지원서 제출 완료 화면입니다. 제출 안내와 지원서 수정·취소 이동을 제공합니다.
+ * 지원서 ID가 잘못되었거나 로그인이 필요하면 제출 완료 내용 대신 해당 안내를 보여줍니다.
+ */
 export default function ApplyCompletePage() {
   const APPLICATION_LIST_PAGE_SIZE = 100;
 
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
+  /** 저장된 토큰이 없는지 여부입니다. 저장소를 읽을 수 없는 서버 렌더링 중에는 false입니다. */
+  const isLoggedOut = useSyncExternalStore(
+    subscribeAuthChange,
+    () => getAccessToken() === null,
+    () => false,
+  );
+  /** 토큰은 남아 있지만 서버가 401로 응답해 다시 로그인해야 하는지 여부입니다. */
+  const [isSessionRejected, setIsSessionRejected] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [isCancelAvailabilityLoading, setIsCancelAvailabilityLoading] =
     useState(false);
@@ -22,19 +96,8 @@ export default function ApplyCompletePage() {
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [cancelErrorMessage, setCancelErrorMessage] = useState("");
 
-  const applicationId = useMemo(() => {
-    const raw = searchParams.get("applicationId");
-    if (!raw) {
-      return null;
-    }
-
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return null;
-    }
-
-    return parsed;
-  }, [searchParams]);
+  /** 쿼리로 전달된 지원서 ID입니다. null이면 잘못된 접근으로 안내합니다. */
+  const applicationId = parseApplicationId(searchParams.get("applicationId"));
 
   const editHref = applicationId
     ? `/14/apply?applicationId=${applicationId}`
@@ -43,8 +106,11 @@ export default function ApplyCompletePage() {
   useEffect(() => {
     let mounted = true;
 
+    /** 지원 취소 가능 여부를 조회하고, 로그인이 필요한 상태와 일반 조회 실패를 나눠 처리합니다. */
     const loadCancelAvailability = async () => {
-      if (!applicationId) {
+      setIsSessionRejected(false);
+
+      if (!applicationId || isLoggedOut) {
         setCanCancelApplication(null);
         setCancelAvailabilityError("");
         return;
@@ -96,8 +162,12 @@ export default function ApplyCompletePage() {
         setCancelAvailabilityError(
           "취소 가능 여부 자동 확인이 지연되고 있습니다. 버튼 클릭 후 최종 확인됩니다.",
         );
-      } catch {
+      } catch (error) {
         if (!mounted) {
+          return;
+        }
+        if (isLoginRequired(error, getAccessToken())) {
+          setIsSessionRejected(true);
           return;
         }
         setCanCancelApplication(false);
@@ -117,7 +187,7 @@ export default function ApplyCompletePage() {
     return () => {
       mounted = false;
     };
-  }, [applicationId]);
+  }, [applicationId, isLoggedOut]);
 
   const cancelDisabledReason = useMemo(() => {
     if (isCancelAvailabilityLoading || canCancelApplication === null) {
@@ -184,6 +254,7 @@ export default function ApplyCompletePage() {
     setIsCancelModalOpen(false);
   };
 
+  /** 확인 모달에서 확정한 지원 취소를 요청하고, 실패하면 원인에 맞는 안내를 표시합니다. */
   const handleCancelApplication = async () => {
     if (!applicationId || isCancelling || canCancelApplication !== true) {
       return;
@@ -197,6 +268,12 @@ export default function ApplyCompletePage() {
       setIsCancelModalOpen(false);
       router.replace("/14/apply");
     } catch (error) {
+      if (isLoginRequired(error, getAccessToken())) {
+        setIsCancelModalOpen(false);
+        setIsSessionRejected(true);
+        return;
+      }
+
       if (isAxiosError(error)) {
         if (error.response?.status === 404) {
           setCancelErrorMessage("삭제할 지원서를 찾을 수 없습니다.");
@@ -224,6 +301,38 @@ export default function ApplyCompletePage() {
       setIsCancelling(false);
     }
   };
+
+  if (!applicationId) {
+    return (
+      <ApplyCompleteNotice
+        title="제출 정보를 찾을 수 없습니다."
+        description="올바른 경로로 다시 접근하거나 마이페이지에서 지원 내역을 확인해 주세요."
+      >
+        <Link href="/14/mypage" className={NOTICE_PRIMARY_LINK_CLASS}>
+          마이페이지로 이동
+        </Link>
+        <Link href="/" className={NOTICE_SECONDARY_LINK_CLASS}>
+          메인으로 이동
+        </Link>
+      </ApplyCompleteNotice>
+    );
+  }
+
+  if (isLoggedOut || isSessionRejected) {
+    return (
+      <ApplyCompleteNotice
+        title="로그인이 필요합니다."
+        description="제출 완료 내역을 확인하려면 먼저 로그인해 주세요."
+      >
+        <Link
+          href={buildAuthRedirectUrl(`${pathname}?${searchParams}`)}
+          className={NOTICE_PRIMARY_LINK_CLASS}
+        >
+          로그인하러 가기
+        </Link>
+      </ApplyCompleteNotice>
+    );
+  }
 
   return (
     <section className="bg-background px-4 py-16 text-white lg:px-6 lg:py-24">

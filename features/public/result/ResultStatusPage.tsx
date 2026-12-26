@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { getActiveRecruitment } from "@/features/public/home/api";
 import { getMyProfile } from "@/features/public/mypage/api";
 import { getRecruitmentPhaseLabel } from "@/features/public/recruitmentPhase";
+import { buildAuthRedirectUrl, isLoginRequired } from "@/lib/authRedirect";
+import { getAccessToken } from "@/lib/axios";
 import {
   getApplicationForResult,
   getDashboardForResult,
@@ -58,6 +60,22 @@ const parseIdParam = (value: string | null): number | null => {
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+};
+
+/**
+ * 없어도 결과를 보여줄 수 있는 보조 조회의 실패를 null로 바꿉니다.
+ * 로그인이 필요한 실패는 감추지 않고 다시 던져 호출자가 로그인 안내로 처리하게 합니다.
+ *
+ * @param error 보조 조회에서 발생한 예외
+ * @returns 일반 조회 실패이면 null
+ * @throws 로그인이 필요한 실패이면 원래 예외
+ */
+const toNullUnlessLoginRequired = (error: unknown): null => {
+  if (isLoginRequired(error, getAccessToken())) {
+    throw error;
+  }
+
+  return null;
 };
 
 /**
@@ -114,7 +132,11 @@ function ResultStatusContent({
   requestedApplicationId,
   requestedRecruitmentId,
 }: ResultStatusContentProps) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(true);
+  /** 토큰이 없거나 세션이 만료되어 결과 대신 로그인 안내를 보여야 하는지 여부입니다. */
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [loadErrorMessage, setLoadErrorMessage] = useState("");
   const [status, setStatus] = useState<ResultStatus | null>(null);
   const [targetRecruitmentId, setTargetRecruitmentId] = useState<number | null>(
@@ -159,8 +181,16 @@ function ResultStatusContent({
   useEffect(() => {
     const isStale = beginRequest();
 
+    /** 조회 대상의 결과를 불러오고, 로그인이 필요한 상태와 일반 조회 실패를 나눠 처리합니다. */
     const loadResultData = async () => {
+      if (!getAccessToken()) {
+        setNeedsLogin(true);
+        setIsLoading(false);
+        return;
+      }
+
       setIsLoading(true);
+      setNeedsLogin(false);
       setLoadErrorMessage("");
       setReserveErrorMessage("");
       setReserveSuccessMessage("");
@@ -190,7 +220,7 @@ function ResultStatusContent({
           await Promise.all([
             getRecruitmentInfo(recruitmentId),
             getDashboardForResult(recruitmentId),
-            getMyProfile().catch(() => null),
+            getMyProfile().catch(toNullUnlessLoginRequired),
           ]);
 
         const resolvedStatus = resolveResultStatus({
@@ -204,7 +234,9 @@ function ResultStatusContent({
         /** 서류 합격자만 조회하는 슬롯 목록입니다. 실패(null)는 빈 목록과 구분해 재시도로 안내합니다. */
         const nextInterviewSlots =
           resolvedStatus === "DOC_PASSED"
-            ? await getInterviewSlots(recruitmentId).catch(() => null)
+            ? await getInterviewSlots(recruitmentId).catch(
+                toNullUnlessLoginRequired,
+              )
             : null;
 
         if (isStale()) {
@@ -222,6 +254,11 @@ function ResultStatusContent({
         );
       } catch (error) {
         if (isStale()) {
+          return;
+        }
+
+        if (isLoginRequired(error, getAccessToken())) {
+          setNeedsLogin(true);
           return;
         }
 
@@ -272,9 +309,10 @@ function ResultStatusContent({
 
   /**
    * 대시보드와 슬롯 목록을 다시 조회해 최신 예약 상태를 반영합니다.
+   * 하나라도 로그인이 필요한 실패이면 결과를 반영하지 않고 로그인 안내로 전환합니다.
    *
    * @param recruitmentId 조회할 모집 ID
-   * @returns 각각의 최신 조회 결과(실패한 항목은 null), 응답이 무효화되었으면 null
+   * @returns 각각의 최신 조회 결과(실패한 항목은 null), 응답이 무효화되었거나 로그인이 필요하면 null
    */
   const refreshInterviewState = async (recruitmentId: number) => {
     const isStale = beginRequest();
@@ -284,6 +322,17 @@ function ResultStatusContent({
     ]);
 
     if (isStale()) {
+      return null;
+    }
+
+    if (
+      [dashboardResult, slotsResult].some(
+        (result) =>
+          result.status === "rejected" &&
+          isLoginRequired(result.reason, getAccessToken()),
+      )
+    ) {
+      setNeedsLogin(true);
       return null;
     }
 
@@ -462,6 +511,27 @@ function ResultStatusContent({
       <section className="min-h-screen bg-background px-4 pt-28 text-white lg:px-6">
         <div className="mx-auto w-full max-w-[820px] rounded-[14px] bg-[#343740] px-8 py-10 text-center text-[20px]">
           결과 정보를 불러오는 중입니다.
+        </div>
+      </section>
+    );
+  }
+
+  if (needsLogin) {
+    return (
+      <section className="min-h-screen bg-background px-4 pt-28 text-white lg:px-6">
+        <div className="mx-auto w-full max-w-[980px] break-keep rounded-[16px] bg-[#343740] px-8 py-12 text-center">
+          <h2 className="text-[30px] font-bold text-main-3 lg:text-[44px]">
+            로그인이 필요합니다.
+          </h2>
+          <p className="mt-4 text-[18px] text-white/80 lg:text-[24px]">
+            지원 결과를 확인하려면 먼저 로그인해 주세요.
+          </p>
+          <Link
+            href={buildAuthRedirectUrl(`${pathname}?${searchParams}`)}
+            className="mt-8 inline-flex h-[56px] items-center justify-center rounded-full bg-main-1 px-8 text-[18px] font-semibold text-white"
+          >
+            로그인하러 가기
+          </Link>
         </div>
       </section>
     );
