@@ -250,7 +250,7 @@ describe("과제 제출 팝업", () => {
 });
 
 describe("대화상자의 비활성화된 요소", () => {
-  /** 마지막 버튼이 비활성화된 대화상자를 열고, 닫으면 연 버튼도 비활성화되는 화면입니다. */
+  /** 처음과 끝에 비활성 버튼이 있는 대화상자를 앞뒤의 바깥 버튼 사이에 열고, 닫으면 연 버튼도 비활성화되는 화면입니다. */
   function DisabledDialog() {
     const [state, setState] = useState<"before" | "open" | "closed">("before");
     const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -276,6 +276,7 @@ describe("대화상자의 비활성화된 요소", () => {
           createElement("button", null, "끝"),
           createElement("button", { disabled: true, tabIndex: 0 }, "비활성 끝"),
         ),
+      createElement("button", null, "바깥"),
     );
   }
 
@@ -291,6 +292,23 @@ describe("대화상자의 비활성화된 요소", () => {
 
     await press("Escape");
     expect(focused().textContent).toBe("대신 받을 곳");
+  });
+
+  it.each([
+    ["Shift+Tab", true],
+    ["Tab", false],
+  ])("초점이 있던 첫 버튼이 비활성화된 직후 %s을 눌러도 대화상자 안에서 순환한다", async (_, shiftKey) => {
+    await render(createElement(DisabledDialog));
+    await tabTo(hasText("열기"));
+    await press("Enter");
+    const first = focused() as HTMLButtonElement;
+    expect(first.textContent).toBe("처음");
+    // 브라우저가 초점을 옮기기 전이라 비활성 버튼이 아직 activeElement인 순간입니다.
+    first.disabled = true;
+    expect(focused()).toBe(first);
+
+    await press("Tab", { shiftKey });
+    expect(focused().textContent).toBe("끝");
   });
 });
 

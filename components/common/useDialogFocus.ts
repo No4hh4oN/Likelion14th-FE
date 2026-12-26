@@ -98,10 +98,13 @@ export function useDialogFocus({
     const first = elements[0] ?? dialog;
     const last = elements.at(-1) ?? dialog;
     const active = document.activeElement;
-    /** 초점이 대화상자 밖이나 대화상자 자체에 있으면 진행 방향의 끝 요소부터 다시 시작합니다. */
-    const isOutside = !dialog.contains(active) || active === dialog;
+    /**
+     * 초점이 순환 대상에 있는지 여부입니다. 대화상자 밖이나 대화상자 자체, 초점을 받은 뒤 비활성화된 버튼이면 false이며,
+     * 기본 이동에 맡기면 밖으로 빠질 수 있어 진행 방향의 시작 요소로 옮깁니다.
+     */
+    const isInCycle = elements.some((element) => element === active);
 
-    if (isOutside || active === (event.shiftKey ? first : last)) {
+    if (!isInCycle || active === (event.shiftKey ? first : last)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
     }
