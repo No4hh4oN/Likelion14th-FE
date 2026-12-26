@@ -205,7 +205,16 @@ function ApplicationDetailContent({
   const [isScoreDetailFailed, setIsScoreDetailFailed] = useState(false);
   /** 연속 저장 시 가장 마지막 점수 현황 응답만 반영하기 위한 조회 차수입니다. */
   const scoreDetailRequestRef = useRef(0);
+  /** 본문이 화면에 남아 있는지 나타냅니다. 지원서 전환 후 도착한 응답의 상태 갱신과 재조회를 막습니다. */
+  const isMountedRef = useRef(false);
   const canManageDocumentPendingDecision = isAdmin;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -290,10 +299,12 @@ function ApplicationDetailContent({
 
     try {
       const form = await loadMyDocumentScoreForm(applicationId);
+      if (!isMountedRef.current) return;
       setScores(form.scores);
       setComment(form.comment);
       setMyScoreStatus("ready");
     } catch {
+      if (!isMountedRef.current) return;
       setMyScoreStatus("failed");
     }
   };
@@ -305,11 +316,11 @@ function ApplicationDetailContent({
 
     try {
       const response = await getAdminDocumentScoresDetail(applicationId);
-      if (scoreDetailRequestRef.current !== request) return;
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
       setDocumentScoreDetail(response);
       setIsScoreDetailFailed(false);
     } catch {
-      if (scoreDetailRequestRef.current !== request) return;
+      if (!isMountedRef.current || scoreDetailRequestRef.current !== request) return;
       setIsScoreDetailFailed(true);
     }
   };
@@ -342,18 +353,20 @@ function ApplicationDetailContent({
       });
       const responseError = getScoreSaveResponseError(response);
       if (responseError) {
-        setSaveError(responseError);
+        if (isMountedRef.current) setSaveError(responseError);
         return;
       }
     } catch (error) {
+      if (!isMountedRef.current) return;
       setSaveError(getScoreSaveErrorMessage(error));
       return;
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) setIsSaving(false);
     }
 
     // 지원서를 전환했더라도 목록의 평균 점수는 저장 결과에 맞게 갱신합니다.
     onStatusUpdated?.();
+    if (!isMountedRef.current) return;
     setSaveMessage("점수를 저장했습니다.");
     await refreshScoreDetail();
   };
@@ -371,16 +384,19 @@ function ApplicationDetailContent({
         passIds: decision === "PASS" ? [detail.applicationId] : [],
         failIds: decision === "FAIL" ? [detail.applicationId] : [],
       });
+      // 지원서를 전환했더라도 목록에는 처리 결과를 반영합니다.
+      onStatusUpdated?.();
+      if (!isMountedRef.current) return;
       setPendingDecisionMessage(
         decision === "PASS"
           ? "서류 예비 합격으로 처리했습니다."
           : "서류 예비 합격을 취소했습니다.",
       );
-      onStatusUpdated?.();
     } catch {
+      if (!isMountedRef.current) return;
       setPendingDecisionError("서류 예비 합격 처리에 실패했습니다.");
     } finally {
-      setIsPendingDecisionLoading(false);
+      if (isMountedRef.current) setIsPendingDecisionLoading(false);
     }
   };
 
