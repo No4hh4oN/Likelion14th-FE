@@ -90,8 +90,15 @@ export default function AssignmentCard({
   const canCancelSubmission = Boolean(assignment.canCancelSubmission);
   const submitDialogButtonLabel = hasSubmission ? "수정 제출" : "제출";
 
+  /**
+   * 카드 자체에 초점이 있을 때만 Enter·Space 입력을 상세 이동으로 처리한다.
+   * 카드 내부 버튼·링크와 Portal로 렌더링된 제출 팝업의 입력도 React 트리를 따라
+   * 버블링되므로, 해당 입력의 기본 동작을 막지 않도록 카드에서 발생한 이벤트만 받는다.
+   *
+   * @param event 카드 또는 카드의 React 하위 요소에서 전달된 키보드 이벤트
+   */
   function handleCardKeyDown(event: React.KeyboardEvent<HTMLElement>) {
-    if (!onClick) {
+    if (!onClick || event.target !== event.currentTarget) {
       return;
     }
 
