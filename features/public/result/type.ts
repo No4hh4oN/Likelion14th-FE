@@ -50,6 +50,32 @@ export type InterviewSlot = {
 };
 
 /**
+ * 면접 슬롯 조회 응답을 화면용으로 정규화한 결과입니다.
+ */
+export type InterviewSlotsResponse = {
+  /** 응답 시점의 서버 시각 */
+  serverTime: string | null;
+  /** 현재 면접 일정을 선택할 수 있는 기간인지 여부 */
+  canReserveInterview: boolean;
+  /** 시작 시각 순으로 정렬된 슬롯 목록 */
+  slots: InterviewSlot[];
+};
+
+/**
+ * 면접 일정 선택 영역이 구분해 안내하는 상태입니다.
+ *
+ * - `LOAD_FAILED`: 슬롯 조회 실패
+ * - `PERIOD_CLOSED`: 예약 가능 기간 아님
+ * - `EMPTY`: 조회는 성공했지만 선택할 수 있는 슬롯이 없음
+ * - `SELECTABLE`: 선택할 수 있는 슬롯이 있음
+ */
+export type InterviewSlotViewState =
+  | "LOAD_FAILED"
+  | "PERIOD_CLOSED"
+  | "EMPTY"
+  | "SELECTABLE";
+
+/**
  * 결과 페이지 진입 시 지원서 기준으로 모집과 상태를 식별하기 위한 응답입니다.
  */
 export type ApplicationForResultResponse = {
