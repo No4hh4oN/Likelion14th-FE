@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "@/styles/globals.css";
-import ErrorFallbackView from "@/components/common/ErrorFallbackView";
+import GlobalNotFoundView from "@/components/common/GlobalNotFoundView";
 import Header from "@/components/layout/Header";
 
 /** 공개 레이아웃을 거치지 않는 전역 404 문서에 같은 제목과 아이콘을 제공합니다. */
@@ -26,7 +26,7 @@ export default function NotFound() {
     <div lang="ko" className={`${pretendard.variable} ${pretendard.className}`}>
       <Header />
       <main>
-        <ErrorFallbackView kind="not-found" area="public" />
+        <GlobalNotFoundView />
       </main>
     </div>
   );
