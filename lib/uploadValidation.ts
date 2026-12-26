@@ -176,14 +176,25 @@ export function validateUploadFiles(
 /**
  * 브라우저 기본 파일 입력에 표시되는 파일 목록을 실제 업로드할 파일과 맞춥니다.
  * 제외한 파일의 이름이나 개수가 입력창에 남아 함께 업로드되는 것처럼 보이지 않게 합니다.
+ * 브라우저가 목록 변경을 지원하지 않으면 입력만 비웁니다. 호출한 화면의 상태 갱신이 중단되지 않도록 예외를 던지지 않습니다.
  *
  * @param input 화면에 그대로 노출된 파일 입력
  * @param files 검증을 통과한 파일. 비어 있으면 입력을 비움
  */
 export function syncFileInput(input: HTMLInputElement, files: File[]): void {
-  const transfer = new DataTransfer();
-  files.forEach((file) => transfer.items.add(file));
-  input.files = transfer.files;
+  if (files.length === 0) {
+    input.value = "";
+    return;
+  }
+
+  try {
+    const transfer = new DataTransfer();
+    files.forEach((file) => transfer.items.add(file));
+    input.files = transfer.files;
+  } catch {
+    // DataTransfer가 없거나 생성할 수 없는 환경입니다.
+    input.value = "";
+  }
 }
 
 /**

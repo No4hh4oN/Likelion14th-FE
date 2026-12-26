@@ -19,6 +19,7 @@ import {
   DEFAULT_UPLOAD_RULE,
   getUploadErrorMessage,
   IMAGE_UPLOAD_RULE,
+  syncFileInput,
   validateUploadFiles,
 } from "./uploadValidation";
 
@@ -110,6 +111,62 @@ describe("validateUploadFiles", () => {
       acceptedFiles: [allowed],
       errorMessage: "파일 용량이 최대 허용 크기(100MB)를 초과합니다: work.zip",
     });
+  });
+});
+
+describe("syncFileInput", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** 이전에 선택한 파일이 남아 있는 파일 입력을 대신합니다. */
+  const createInput = () =>
+    ({ value: "C:\\fakepath\\old.pdf", files: null }) as HTMLInputElement;
+
+  it("DataTransfer를 지원하면 남은 파일만 입력에 반영한다", () => {
+    vi.stubGlobal(
+      "DataTransfer",
+      class {
+        files: File[] = [];
+        items = { add: (file: File) => this.files.push(file) };
+      },
+    );
+    const input = createInput();
+    const remaining = [createFile("a.pdf"), createFile("b.pdf")];
+
+    syncFileInput(input, remaining);
+
+    expect(input.files).toEqual(remaining);
+    expect(input.value).not.toBe("");
+  });
+
+  it("남은 파일이 없으면 DataTransfer를 사용하지 않고 입력을 비운다", () => {
+    const dataTransfer = vi.fn();
+    vi.stubGlobal("DataTransfer", dataTransfer);
+    const input = createInput();
+
+    syncFileInput(input, []);
+
+    expect(input.value).toBe("");
+    expect(dataTransfer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["없으면", undefined],
+    [
+      "예외를 던지면",
+      class {
+        constructor() {
+          throw new TypeError("Illegal constructor");
+        }
+      },
+    ],
+  ])("DataTransfer가 %s 예외 없이 입력을 비운다", (_, dataTransfer) => {
+    vi.stubGlobal("DataTransfer", dataTransfer);
+    const input = createInput();
+
+    expect(() => syncFileInput(input, [createFile("a.pdf")])).not.toThrow();
+    expect(input.value).toBe("");
   });
 });
 
