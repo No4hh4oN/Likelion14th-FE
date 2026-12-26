@@ -3,8 +3,8 @@ import {
     createTokenRefreshUnavailableError,
     createUnauthorizedError,
     getTokenAccountKey,
-    isDifferentAccount,
     isRefreshRejected,
+    isSameAccount,
 } from "./authSession"
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? ""
@@ -137,23 +137,45 @@ export async function endSession(): Promise<void> {
     }
 }
 
-/** 토큰을 갱신해 다시 보낸 요청인지 기록하는 요청 설정입니다. */
+/** 401 응답 뒤 다시 보내는 요청의 상태를 담은 요청 설정입니다. */
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
+    /** 토큰을 갱신해 다시 보낸 요청이면 true입니다. 갱신을 한 번만 시도하는 데 사용합니다. */
     _retry?: boolean
+    /** 원래 요청과 같은 계정임을 확인한 토큰입니다. 전송 직전에 계정이 바뀌어도 이 토큰만 사용합니다. */
+    _retryToken?: string
 }
 
-/** 동시에 401을 받은 요청들이 함께 기다리는 진행 중인 토큰 갱신입니다. */
-let refreshPromise: Promise<string> | null = null
+/** 진행 중인 토큰 갱신입니다. */
+type PendingRefresh = {
+    /** 갱신을 시작한 토큰. 다른 토큰의 요청은 이 갱신을 공유하지 않습니다. */
+    startToken: string
+    /** 다시 보낼 때 사용할 토큰. 다시 보낼 수 없으면 null */
+    promise: Promise<string | null>
+}
+
+/** 같은 토큰으로 동시에 401을 받은 요청들이 함께 기다리는 갱신입니다. */
+let pendingRefresh: PendingRefresh | null = null
+
+/**
+ * 요청을 보낸 뒤 저장된 토큰이 바뀌었을 때, 그 토큰으로 요청을 다시 보내도 되는지 확인합니다.
+ *
+ * @param sentToken 원래 요청에 사용한 토큰. 토큰 없이 보냈으면 null
+ * @returns 같은 계정임이 확인된 현재 토큰. 로그아웃했거나 계정이 다르거나 확인할 수 없으면 null
+ */
+function getReplacedToken(sentToken: string | null): string | null {
+    const currentToken = getAccessToken()
+    return isSameAccount(sentToken, currentToken) ? currentToken : null
+}
 
 /**
  * 액세스 토큰을 갱신합니다. 서버가 인증을 거절했을 때만 로컬 토큰을 삭제합니다.
- * 갱신 중 로그아웃했거나 다른 탭에서 토큰이 바뀌었으면 늦게 도착한 결과로 덮어쓰지 않습니다.
+ * 갱신 중 로그아웃했거나 토큰이 바뀌었으면 늦게 도착한 결과로 현재 토큰을 덮어쓰거나 삭제하지 않습니다.
  *
  * @param startToken 갱신을 시작할 때 저장되어 있던 액세스 토큰
- * @returns 요청을 다시 보낼 때 사용할 현재 액세스 토큰
- * @throws 갱신에 실패했거나 갱신 중 로그아웃한 경우 에러
+ * @returns 요청을 다시 보낼 때 사용할 토큰. 세션이 끝났거나 계정이 달라 다시 보낼 수 없으면 null
+ * @throws 일시 장애로 갱신하지 못한 경우 에러
  */
-async function refreshAccessToken(startToken: string): Promise<string> {
+async function refreshAccessToken(startToken: string): Promise<string | null> {
     /** 갱신 응답의 토큰입니다. 프록시 오류 화면처럼 형식이 다른 응답이면 문자열이 아닐 수 있습니다. */
     let nextToken: unknown
 
@@ -163,29 +185,53 @@ async function refreshAccessToken(startToken: string): Promise<string> {
         )
         nextToken = response.data?.accessToken
     } catch (error) {
-        const replacedToken = getAccessToken()
-        if (replacedToken && replacedToken !== startToken) {
-            return replacedToken
+        if (getAccessToken() !== startToken) {
+            return getReplacedToken(startToken)
         }
         if (isRefreshRejected(error)) {
             clearAccessToken()
+            return null
         }
         throw error
     }
 
-    const currentToken = getAccessToken()
-    if (!currentToken) {
-        throw new Error("SESSION_ENDED")
-    }
-    if (currentToken !== startToken) {
-        return currentToken
+    if (getAccessToken() !== startToken) {
+        return getReplacedToken(startToken)
     }
     if (typeof nextToken !== "string" || !nextToken) {
         throw new Error("INVALID_TOKEN_REFRESH_RESPONSE")
     }
+    // 갱신 쿠키가 다른 계정의 것이면 저장하지 않습니다. 계정 정보가 없는 토큰끼리는 비교할 수 없어 허용합니다.
+    if (getTokenAccountKey(startToken) !== getTokenAccountKey(nextToken)) {
+        return null
+    }
 
     setAccessToken(nextToken)
     return nextToken
+}
+
+/**
+ * 같은 토큰에서 시작한 갱신이 진행 중이면 공유하고, 없으면 새로 시작합니다.
+ *
+ * @param startToken 401을 받은 요청에 사용했고 현재도 저장되어 있는 토큰
+ * @returns refreshAccessToken의 결과
+ */
+function shareRefresh(startToken: string): Promise<string | null> {
+    if (pendingRefresh?.startToken === startToken) {
+        return pendingRefresh.promise
+    }
+
+    /** 새로 시작한 갱신입니다. 이후 다른 계정의 갱신으로 교체됐다면 끝나도 그 갱신을 지우지 않습니다. */
+    const refresh: PendingRefresh = {
+        startToken,
+        promise: refreshAccessToken(startToken).finally(() => {
+            if (pendingRefresh === refresh) {
+                pendingRefresh = null
+            }
+        }),
+    }
+    pendingRefresh = refresh
+    return refresh.promise
 }
 
 /**
@@ -199,10 +245,10 @@ function getSentToken(config: InternalAxiosRequestConfig): string | null {
     return typeof authorization === "string" ? authorization.replace(/^Bearer /, "") : null
 }
 
-apiClient.interceptors.request.use((config) => {
+apiClient.interceptors.request.use((config: RetryableRequestConfig) => {
     config.headers.Accept = "application/json"
 
-    const accessToken = getAccessToken()
+    const accessToken = config._retryToken ?? getAccessToken()
     if (accessToken) {
         config.headers.Authorization = `Bearer ${accessToken}`
     }
@@ -230,45 +276,37 @@ apiClient.interceptors.response.use(
         }
 
         const sentToken = getSentToken(originalRequest)
-        const currentToken = getAccessToken()
-
-        // 이미 끝난 세션의 요청이 토큰을 되살리거나 다른 계정으로 다시 전송되지 않게 합니다.
-        if (!currentToken || isDifferentAccount(sentToken, currentToken)) {
-            return Promise.reject(createUnauthorizedError(error))
-        }
+        const isCurrentToken = sentToken !== null && sentToken === getAccessToken()
 
         if (isRefreshRequest || originalRequest._retry) {
-            if (sentToken === currentToken) {
+            // 갱신 API의 거절만 세션 만료이며, 일반 요청이 다시 401을 받은 것만으로는 토큰을 삭제하지 않습니다.
+            if (isRefreshRequest && isCurrentToken) {
                 clearAccessToken()
             }
             return Promise.reject(createUnauthorizedError(error))
         }
 
-        // 다른 요청이나 탭이 이미 토큰을 갱신했다면 갱신하지 않고 현재 토큰으로 다시 보냅니다.
-        let nextToken = currentToken
+        /** 요청을 다시 보낼 토큰입니다. 이미 끝났거나 다른 계정으로 바뀐 세션의 요청이면 null입니다. */
+        let retryToken: string | null
 
-        if (sentToken === currentToken) {
+        if (isCurrentToken) {
             originalRequest._retry = true
-
             try {
-                refreshPromise ??= refreshAccessToken(currentToken).finally(() => {
-                    refreshPromise = null
-                })
-                nextToken = await refreshPromise
+                retryToken = await shareRefresh(sentToken)
             } catch (refreshError) {
                 return Promise.reject(
-                    isRefreshRejected(refreshError) || !getAccessToken()
-                        ? createUnauthorizedError(error)
-                        : createTokenRefreshUnavailableError(originalRequest, refreshError),
+                    createTokenRefreshUnavailableError(originalRequest, refreshError),
                 )
             }
-
-            if (isDifferentAccount(sentToken, nextToken)) {
-                return Promise.reject(createUnauthorizedError(error))
-            }
+        } else {
+            retryToken = getReplacedToken(sentToken)
         }
 
-        originalRequest.headers.Authorization = `Bearer ${nextToken}`
+        if (!retryToken) {
+            return Promise.reject(createUnauthorizedError(error))
+        }
+
+        originalRequest._retryToken = retryToken
         return apiClient(originalRequest)
     },
 )

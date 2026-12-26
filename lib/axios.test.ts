@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios"
+import { act, createElement } from "react"
+import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { isTokenRefreshUnavailableError } from "./authSession"
 
+/** 가드의 이동 요청을 기록하는 라우터입니다. 실제 라우터처럼 렌더링마다 같은 객체를 반환합니다. */
+const router = vi.hoisted(() => ({ replace: vi.fn() }))
+vi.mock("next/navigation", () => ({ useRouter: () => router }))
+
 /** 서버 역할을 하는 함수입니다. 응답 상태와 본문을 정하고, 네트워크 오류는 예외로 표현합니다. */
 type Handler = (config: InternalAxiosRequestConfig) => Promise<{ status: number; data?: unknown }>
 
+/** 서버 역할 함수가 갱신 요청과 일반 요청을 구분하는 경로입니다. */
 const REFRESH_URL = "/auth/token/refresh"
+/** 테스트가 끝난 뒤 되돌릴 Axios 기본 전송 방식입니다. */
 const originalAdapter = axios.defaults.adapter
 
 /** 지정한 계정의 JWT 형식 토큰을 만듭니다. version이 다르면 같은 계정의 재발급 토큰입니다. */
@@ -39,7 +47,9 @@ function catchError(request: Promise<unknown>): Promise<AxiosError> {
     )
 }
 
+/** 요청을 보낼 때 저장되어 있는 만료된 토큰입니다. */
 const expired = createToken("lion", 1)
+/** 같은 계정으로 재발급된 유효한 토큰입니다. */
 const renewed = createToken("lion", 2)
 
 /** Node 버전에 따라 내장 localStorage가 jsdom 저장소를 가리므로 테스트용 메모리 저장소로 대체합니다. */
@@ -165,17 +175,103 @@ describe("토큰 갱신", () => {
         expect(client.getAccessToken()).toBe(renewed)
     })
 
-    it("응답을 기다리는 동안 다른 계정으로 바뀌면 그 계정으로 다시 보내지 않는다", async () => {
-        const other = createToken("other", 1)
-        const client = await loadClient(async () => {
-            window.localStorage.setItem("accessToken", other)
-            return { status: 401 }
-        })
-        const error = await catchError(client.apiClient.post("/a"))
+    it.each([
+        ["다른 계정", createToken("other", 1)],
+        ["계정을 확인할 수 없는", "opaque"],
+    ])("응답 대기나 갱신 중 %s 토큰으로 바뀌면 요청을 다시 보내지 않는다", async (_, other) => {
+        for (const replacedAt of ["/a", REFRESH_URL]) {
+            window.localStorage.setItem("accessToken", expired)
+            const client = await loadClient(async ({ url }) => {
+                if (url === replacedAt) {
+                    window.localStorage.setItem("accessToken", other)
+                }
+                return url === REFRESH_URL
+                    ? { status: 200, data: { accessToken: renewed } }
+                    : { status: 401 }
+            })
+            const error = await catchError(client.apiClient.post("/a"))
 
-        expect(error.response?.status).toBe(401)
-        expect(client.requests).toEqual(["/a"])
-        expect(client.getAccessToken()).toBe(other)
+            expect(error.response?.status).toBe(401)
+            expect(client.requests.filter((url) => url === "/a")).toHaveLength(1)
+            expect(client.getAccessToken()).toBe(other)
+        }
+    })
+
+    it.each([createToken("other", 1), "opaque"])(
+        "갱신 응답의 계정이 다르거나 확인되지 않으면 저장하지도 다시 보내지도 않는다: %s",
+        async (accessToken) => {
+            const client = await loadClient(
+                serverWithRefresh(async () => ({ status: 200, data: { accessToken } })),
+            )
+            const error = await catchError(client.apiClient.post("/a"))
+
+            expect(error.response?.status).toBe(401)
+            expect(client.requests).toEqual(["/a", REFRESH_URL])
+            expect(client.getAccessToken()).toBe(expired)
+        },
+    )
+
+    it("재전송 직전에 계정이 바뀌어도 원래 계정의 토큰으로 보낸다", async () => {
+        const sent: unknown[] = []
+        const client = await loadClient(async (config) => {
+            if (config.url === REFRESH_URL) {
+                return { status: 200, data: { accessToken: renewed } }
+            }
+            sent.push(config.headers.get("Authorization"))
+            return { status: sent.length === 1 ? 401 : 200 }
+        })
+        const unsubscribe = client.subscribeAuthChange(() =>
+            window.localStorage.setItem("accessToken", createToken("other", 1)),
+        )
+        await client.apiClient.post("/a")
+        unsubscribe()
+
+        expect(sent).toEqual([`Bearer ${expired}`, `Bearer ${renewed}`])
+    })
+
+    it("갱신 후 다시 보낸 요청이 또 401이어도 토큰을 삭제하지 않는다", async () => {
+        const client = await loadClient(async ({ url }) =>
+            url === REFRESH_URL
+                ? { status: 200, data: { accessToken: renewed } }
+                : { status: 401 },
+        )
+        const error = await catchError(client.apiClient.get("/a"))
+
+        expect(error.message).toBe("UNAUTHORIZED")
+        expect(client.requests).toEqual(["/a", REFRESH_URL, "/a"])
+        expect(client.getAccessToken()).toBe(renewed)
+    })
+
+    it("다른 계정의 진행 중인 갱신을 공유하지 않아 그 실패로 토큰이 삭제되지 않는다", async () => {
+        const other = createToken("other", 1)
+        const otherRenewed = createToken("other", 2)
+        /** 먼저 시작한 이전 계정의 갱신을 원하는 시점에 거절합니다. */
+        let rejectFirst = () => {}
+        const first = new Promise<{ status: number }>((resolve) => {
+            rejectFirst = () => resolve({ status: 401 })
+        })
+        let refreshCount = 0
+        const client = await loadClient(async (config) => {
+            if (config.url === REFRESH_URL) {
+                refreshCount += 1
+                return refreshCount === 1
+                    ? first
+                    : { status: 200, data: { accessToken: otherRenewed } }
+            }
+            return config.headers.get("Authorization") === `Bearer ${otherRenewed}`
+                ? { status: 200, data: "ok" }
+                : { status: 401 }
+        })
+
+        const firstError = catchError(client.apiClient.get("/a"))
+        await vi.waitFor(() => expect(refreshCount).toBe(1))
+        client.setAccessToken(other)
+
+        expect((await client.apiClient.get("/b")).data).toBe("ok")
+        rejectFirst()
+        expect((await firstError).response?.status).toBe(401)
+        expect(client.requests.filter((url) => url === "/a")).toHaveLength(1)
+        expect(client.getAccessToken()).toBe(otherRenewed)
     })
 })
 
@@ -228,5 +324,50 @@ describe("세션 변경 전파", () => {
 
         client.setAccessToken(createToken("other", 1))
         expect(client.getSessionKey()).not.toBe(key)
+    })
+})
+
+describe("보호 화면 가드", () => {
+    it.each([
+        ["관리자", () => import("@/features/admin/AdminAccessGuard")],
+        ["공통공간", () => import("@/features/public/commonSpace/CommonSpaceAccessGuard")],
+    ])("%s 화면은 계정이 A→B→A로 바뀌면 다시 확인할 때까지 숨긴다", async (_, loadGuard) => {
+        vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+        /** 응답 시점을 직접 정하기 위해 모아 둔 프로필 조회입니다. */
+        const profiles: Array<() => void> = []
+        const client = await loadClient(
+            () =>
+                new Promise((resolve) => {
+                    const data = { sso: {}, roles: [{ level: "STAFF", active: true }] }
+                    profiles.push(() => resolve({ status: 200, data }))
+                }),
+        )
+        const { default: Guard } = await loadGuard()
+        const container = document.createElement("div")
+        const root = createRoot(container)
+        const switchTo = (token: string) => act(async () => client.setAccessToken(token))
+
+        await act(async () => root.render(createElement(Guard, null, "보호 데이터")))
+        expect(container.textContent).not.toContain("보호 데이터")
+        await act(async () => profiles[0]())
+        expect(container.textContent).toBe("보호 데이터")
+
+        await switchTo(renewed)
+        expect(container.textContent).toBe("보호 데이터")
+
+        await switchTo(createToken("other", 1))
+        expect(container.textContent).not.toContain("보호 데이터")
+        await switchTo(expired)
+        expect(container.textContent).not.toContain("보호 데이터")
+
+        await act(async () => profiles[1]())
+        expect(container.textContent).not.toContain("보호 데이터")
+        await act(async () => profiles[2]())
+        expect(container.textContent).toBe("보호 데이터")
+
+        await act(async () => client.clearAccessToken())
+        expect(container.textContent).not.toContain("보호 데이터")
+        expect(router.replace).toHaveBeenLastCalledWith("/auth")
+        await act(async () => root.unmount())
     })
 })

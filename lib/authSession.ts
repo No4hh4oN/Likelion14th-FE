@@ -7,12 +7,9 @@ export const TOKEN_REFRESH_UNAVAILABLE_MESSAGE =
 /** 토큰 갱신 일시 장애를 일반 요청 실패와 구분하는 오류 코드입니다. */
 const TOKEN_REFRESH_UNAVAILABLE_CODE = "TOKEN_REFRESH_UNAVAILABLE"
 
-/** 서버 오류 본문이 토큰이나 토큰 쿠키를 가리키는지 확인하는 표현입니다. */
-const TOKEN_SUBJECT_PATTERN = /token|cookie|토큰|쿠키/i
-
-/** 서버 오류 본문이 만료, 무효, 누락을 명시하는지 확인하는 표현입니다. */
-const TOKEN_REJECTION_PATTERN =
-    /expired|invalid|missing|not[\s_-]?(?:present|found)|만료|무효|유효하지|올바르지|존재하지/i
+/** 400 응답의 오류 코드가 갱신 토큰의 만료, 무효, 누락을 명시하는지 확인하는 표현입니다. */
+const REFRESH_REJECTION_CODE_PATTERN =
+    /^(?:(?:EXPIRED|INVALID|REVOKED|MISSING)_(?:REFRESH_)?TOKEN|(?:REFRESH_)?TOKEN_(?:EXPIRED|INVALID|REVOKED|MISSING|NOT_FOUND))$/i
 
 /**
  * HTTP 상태가 명시적인 인증 실패인지 확인합니다.
@@ -39,7 +36,7 @@ export function isAuthFailureError(error: unknown): boolean {
  * 로컬 토큰을 삭제하는 유일한 기준이므로, 판단할 수 없는 실패는 일시 장애로 봅니다.
  *
  * @param error 토큰 갱신 요청에서 발생한 예외
- * @returns 401·403이거나, 다른 4xx라도 본문이 토큰의 만료·무효·누락을 명시하면 true
+ * @returns 401·403이거나, 400의 오류 코드가 토큰 거절을 명시하면 true. 404·408·429·5xx와 네트워크 오류는 false
  */
 export function isRefreshRejected(error: unknown): boolean {
     if (!isAxiosError(error) || !error.response) {
@@ -51,16 +48,10 @@ export function isRefreshRejected(error: unknown): boolean {
         return true
     }
 
-    if (status < 400 || status >= 500 || !data || typeof data !== "object") {
-        return false
-    }
-
-    const { code, message, error: reason, detail } = data as Record<string, unknown>
-    return [code, message, reason, detail].some(
-        (value) =>
-            typeof value === "string" &&
-            TOKEN_SUBJECT_PATTERN.test(value) &&
-            TOKEN_REJECTION_PATTERN.test(value),
+    /** 백엔드 오류 본문의 식별 코드입니다. 프록시 오류 화면이면 존재하지 않습니다. */
+    const code = (data as { code?: unknown } | null | undefined)?.code
+    return (
+        status === 400 && typeof code === "string" && REFRESH_REJECTION_CODE_PATTERN.test(code)
     )
 }
 
@@ -138,14 +129,13 @@ export function getTokenAccountKey(token: string): string | null {
 }
 
 /**
- * 두 토큰이 서로 다른 계정의 것임이 확실한지 확인합니다.
+ * 두 토큰이 같은 계정의 것임이 확실한지 확인합니다.
  *
  * @param first 비교할 토큰. 없으면 null
  * @param second 비교할 토큰. 없으면 null
- * @returns 두 토큰 모두 계정을 확인할 수 있고 계정이 다르면 true
+ * @returns 두 토큰 모두 계정을 확인할 수 있고 계정이 같으면 true
  */
-export function isDifferentAccount(first: string | null, second: string | null): boolean {
+export function isSameAccount(first: string | null, second: string | null): boolean {
     const firstKey = first && getTokenAccountKey(first)
-    const secondKey = second && getTokenAccountKey(second)
-    return Boolean(firstKey && secondKey && firstKey !== secondKey)
+    return Boolean(firstKey && second && firstKey === getTokenAccountKey(second))
 }

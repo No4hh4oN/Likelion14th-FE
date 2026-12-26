@@ -157,7 +157,15 @@ export const getInterviewReservationErrorInfo = (
   error: unknown,
 ): InterviewReservationErrorInfo => {
   if (!axios.isAxiosError(error)) {
-    return { code: "UNKNOWN", status: null, message: null };
+    return {
+      // Axios 오류가 아닌 기존 형식의 인증 만료 오류도 로그인 안내로 연결합니다.
+      code:
+        error instanceof Error && error.message === "UNAUTHORIZED"
+          ? "UNAUTHORIZED"
+          : "UNKNOWN",
+      status: null,
+      message: null,
+    };
   }
 
   const status = error.response?.status ?? null;
