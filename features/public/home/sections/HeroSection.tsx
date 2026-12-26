@@ -1,9 +1,11 @@
 ﻿import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { isDocumentOpenPhase } from "../../recruitmentPhase";
-import { getActiveRecruitment } from "../api";
-import type { ActiveRecruitmentResponse } from "../types";
+import {
+  parseKstDateTime,
+  RECRUITMENT_NOTICE,
+  type RecruitmentStatusProps,
+} from "../../useActiveRecruitment";
 
 /**
  * 배경에 배치할 스파클 좌표/크기/펄스 지연값.
@@ -181,34 +183,6 @@ function BadgeLayer() {
 }
 
 /**
- * 타임존 오프셋/UTC 접미사가 있는 날짜 문자열 패턴
- */
-const kstDateTimePattern = /(Z|[+-]\d{2}:\d{2})$/;
-
-/**
- * KST 기준으로 날짜 문자열을 파싱함.
- * @param value 서버에서 받은 날짜 문자열
- * @returns 파싱된 타임스탬프(ms)
- */
-const parseKstDateTime = (value: string) => {
-  const normalized = kstDateTimePattern.test(value) ? value : `${value}+09:00`;
-  return Date.parse(normalized);
-};
-
-/**
- * 지원 마감까지 D-Day 계산해주는 함수.
- * @param endAt 지원마감 날짜 데이터
- * @returns 남은 D-Day
- */
-function calculateDday(endAt: string) {
-  const now = Date.now();
-  const end = parseKstDateTime(endAt);
-  const diffMs = end - now;
-  const remainDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-  return remainDays - 1;
-}
-
-/**
  * 남은 시간을 `hh:mm:ss` 형식으로 포맷합니다.
  * @param diffMs 마감까지 남은 밀리초
  * @returns `hh:mm:ss` 형식 문자열
@@ -225,101 +199,75 @@ function formatRemainingTime(diffMs: number) {
 }
 
 /**
- * 남은 시간이 60분 이하인지 판단합니다.
- * @param endAt 지원 마감 시각
- * @returns 60분 이하이면서 아직 마감 전이면 true
+ * 마감까지 남은 시간을 D-Day 문구로 변환합니다. 24시간 이내면 시:분:초로 표시합니다.
+ * @param diffMs 마감까지 남은 밀리초
+ * @returns 화면에 표시할 마감 문구
  */
-function isUrgentDeadline(endAt: string) {
-  const diffMs = parseKstDateTime(endAt) - Date.now();
-  return diffMs > 0 && diffMs <= 1000 * 60 * 60;
-}
-
-function formatDDayLabel(endAt: string) {
-  const now = Date.now();
-  const end = parseKstDateTime(endAt);
-  const diffMs = end - now;
-
+function formatDDayLabel(diffMs: number) {
   if (diffMs <= 0) {
     return "마감";
   }
 
-  if (diffMs <= 1000 * 60 * 60 * 24) {
+  const dayMs = 1000 * 60 * 60 * 24;
+  if (diffMs <= dayMs) {
     return formatRemainingTime(diffMs);
   }
 
-  const remainDays = calculateDday(endAt);
-
-  if (remainDays > 0) {
-    return `D-${remainDays}`;
-  }
-
-  if (remainDays === 0) {
-    return "D-day";
-  }
-
-  return "마감";
+  return `D-${Math.ceil(diffMs / dayMs) - 1}`;
 }
 
 /**
- * 메인 페이지 Hero 섹션
+ * 모바일 지원 버튼 아래에 마감까지 남은 시간을 1초마다 갱신해 표시합니다.
+ * 60분 이하로 남으면 강조색을 바꾸고, 마감 시각이 없으면 표시하지 않습니다.
+ *
+ * @param props.endAt 활성 모집의 지원 마감 시각
  */
-export default function HeroSection() {
-  const [ddayText, setDdayText] = useState("상태 확인 중");
-  const [activeEndAt, setActiveEndAt] = useState<string | null>(null);
-  const [isDeadlineUrgent, setIsDeadlineUrgent] = useState(false);
+function DeadlineCountdown({ endAt }: { endAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  /** 마감까지 남은 밀리초 */
+  const diffMs = parseKstDateTime(endAt) - now;
 
   useEffect(() => {
-    let isMounted = true;
-
-    const fetchActiveRecruitment = async () => {
-      try {
-        const response: ActiveRecruitmentResponse | null =
-          await getActiveRecruitment();
-
-        if (!isMounted) {
-          return;
-        }
-
-        if (isDocumentOpenPhase(response?.phaseType)) {
-          setActiveEndAt(response.endAt);
-          setDdayText(formatDDayLabel(response.endAt));
-          setIsDeadlineUrgent(isUrgentDeadline(response.endAt));
-          return;
-        }
-
-        setActiveEndAt(null);
-        setIsDeadlineUrgent(false);
-        setDdayText("비공개");
-      } catch {
-        if (isMounted) {
-          setActiveEndAt(null);
-          setIsDeadlineUrgent(false);
-          setDdayText("상태 오류");
-        }
-      }
-    };
-
-    fetchActiveRecruitment();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!activeEndAt) {
-      return;
-    }
-
-    const timerId = window.setInterval(() => {
-      setDdayText(formatDDayLabel(activeEndAt));
-      setIsDeadlineUrgent(isUrgentDeadline(activeEndAt));
-    }, 1000);
+    const timerId = window.setInterval(() => setNow(Date.now()), 1000);
 
     return () => {
       window.clearInterval(timerId);
     };
-  }, [activeEndAt]);
+  }, []);
+
+  if (Number.isNaN(diffMs)) {
+    return null;
+  }
+
+  return (
+    <p className="mt-[-9px] text-[16px] text-gray-3 font-normal lg:hidden">
+      지원 마감까지{" "}
+      <span
+        className={`font-bold ${
+          diffMs > 0 && diffMs <= 1000 * 60 * 60
+            ? "text-[#FF5A5A]"
+            : "text-main-3"
+        }`}
+      >
+        {formatDDayLabel(diffMs)}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * 메인 페이지 Hero 섹션입니다. 서류 모집 중일 때만 지원 버튼과 마감 안내를 노출합니다.
+ *
+ * @param props.recruitmentStatus 홈 페이지가 조회한 활성 모집 상태
+ */
+export default function HeroSection({
+  recruitmentStatus,
+}: RecruitmentStatusProps) {
+  /** 비모집/조회 실패 상태에서 보여줄 안내 문구 */
+  const notice =
+    recruitmentStatus.kind === "closed" || recruitmentStatus.kind === "error"
+      ? RECRUITMENT_NOTICE[recruitmentStatus.kind]
+      : null;
 
   return (
     <section className="relative overflow-hidden bg-background pb-20 pt-25 lg:pb-24 lg:pt-[100px]">
@@ -377,7 +325,11 @@ export default function HeroSection() {
             priority
           />
 
-          <div className="absolute inset-x-0 bottom-[50px] z-30 mx-auto flex w-fit flex-col items-center gap-[22px] text-center lg:inset-x-auto lg:bottom-[56px] lg:right-[-74px] lg:mx-0 lg:w-auto">
+          <div
+            className={`absolute inset-x-0 bottom-[50px] z-30 mx-auto flex w-fit flex-col items-center gap-[22px] text-center lg:inset-x-auto lg:bottom-[56px] lg:right-[-74px] lg:mx-0 lg:w-auto ${
+              notice ? "lg:max-xl:right-0" : ""
+            }`}
+          >
             <div className="hidden text-center leading-none text-white lg:flex flex-col items-center justify-center">
               <p className="text-[48px] font-extrabold tracking-[0.03em]">
                 LIKELION
@@ -387,23 +339,32 @@ export default function HeroSection() {
               </p>
             </div>
 
-            <Link
-              href="/14/faq"
-              className="rounded-full bg-main-3 z-30 px-7 py-3.5 text-[24px] font-bold text-white transition-all duration-300 cursor-pointer hover:translate-y-[-3px] hover:scale-105 hover:shadow-[0_0_20px_#ff9b43] lg:px-[72px] lg:py-4 lg:text-[36px]"
-            >
-              14기 지원하기
-            </Link>
-
-            <p className="mt-[-9px] text-[16px] text-gray-3 font-normal lg:hidden">
-              지원 마감까지{" "}
-              <span
-                className={`font-bold ${
-                  isDeadlineUrgent ? "text-[#FF5A5A]" : "text-main-3"
-                }`}
-              >
-                {ddayText}
-              </span>
-            </p>
+            {recruitmentStatus.kind === "loading" ? (
+              <p className="text-[16px] font-normal text-gray-3 lg:flex lg:min-h-[86px] lg:items-center">
+                상태 확인 중
+              </p>
+            ) : null}
+            {recruitmentStatus.kind === "open" ? (
+              <>
+                <Link
+                  href="/14/faq"
+                  className="rounded-full bg-main-3 z-30 px-7 py-3.5 text-[24px] font-bold text-white transition-all duration-300 cursor-pointer hover:translate-y-[-3px] hover:scale-105 hover:shadow-[0_0_20px_#ff9b43] lg:px-[72px] lg:py-4 lg:text-[36px]"
+                >
+                  14기 지원하기
+                </Link>
+                <DeadlineCountdown endAt={recruitmentStatus.endAt} />
+              </>
+            ) : null}
+            {notice ? (
+              <div className="w-[240px] break-keep lg:min-h-[86px] lg:w-[374px]">
+                <p className="text-[17px] font-bold whitespace-nowrap text-white lg:text-[24px]">
+                  {notice.title}
+                </p>
+                <p className="mt-2 text-[14px] font-normal text-gray-3 lg:text-[16px]">
+                  {notice.description}
+                </p>
+              </div>
+            ) : null}
           </div>
 
           <div className="absolute bottom-[12px] left-0 lg:left-[-20px] z-30 h-18 w-18 items-center justify-center lg:flex">
