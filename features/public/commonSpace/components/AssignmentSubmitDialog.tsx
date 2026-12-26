@@ -190,6 +190,16 @@ export default function AssignmentSubmitDialog({
   }
 
   /**
+   * 팝업 내부 키 입력이 Portal을 넘어 부모 카드의 키보드 핸들러로 전파되지 않게 막는다.
+   * 기본 동작은 유지하므로 본문 입력과 버튼의 Enter·Space 실행에는 영향을 주지 않는다.
+   *
+   * @param event 팝업 내부에서 발생한 키보드 이벤트
+   */
+  function handleDialogKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    event.stopPropagation();
+  }
+
+  /**
    * 파일 찾기 버튼 클릭 시 숨겨진 input을 연다.
    */
   function handleFileSearchClick() {
@@ -288,6 +298,7 @@ export default function AssignmentSubmitDialog({
         event.stopPropagation();
         handleClose();
       }}
+      onKeyDown={handleDialogKeyDown}
       role="dialog"
       aria-modal="true"
       aria-label="과제 제출 팝업"
