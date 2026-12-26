@@ -1,6 +1,7 @@
 "use client";
 
 import { getMyInfo } from "@/features/public/api";
+import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -45,22 +46,6 @@ type InterviewCandidateDetailPageProps = {
 
 /** 상세 화면에서 선택할 수 있는 탭입니다. */
 type DetailTab = "document" | "score" | "review";
-
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "FRONTEND";
-  if (value === "BACKEND") return "BACKEND";
-  if (value === "AI_ML") return "AI/ML";
-  if (value === "PM_DESIGN") return "PM/DESIGN";
-  return value;
-}
-
-function formatEnrollment(value: string) {
-  const upper = value.toUpperCase();
-  if (upper === "ENROLLED") return "재학";
-  if (upper === "LEAVE") return "휴학";
-  if (upper === "GRADUATED") return "졸업";
-  return value;
-}
 
 function formatDateTime(value: string) {
   const date = new Date(value);
@@ -433,7 +418,7 @@ function InterviewCandidateDetailContent({
             {detail.applicant.name}
           </h2>
           <p className="mt-2 text-lg text-gray-3 print:text-gray-700">
-            {formatPart(detail.applyPart)}
+            {formatPartLabel(detail.applyPart, "compact")}
           </p>
 
           <dl className="mt-6 grid grid-cols-[110px_1fr] gap-y-2 text-sm text-gray-3 lg:max-w-[620px]">
@@ -445,7 +430,7 @@ function InterviewCandidateDetailContent({
             <dd>{detail.applicant.studentNo}</dd>
             <dt className="font-semibold text-gray-2">학적상태</dt>
             <dd>
-              {detail.applicant.grade}학년 {formatEnrollment(detail.applicant.enrollment)}
+              {detail.applicant.grade}학년 {formatEnrollmentLabel(detail.applicant.enrollment)}
             </dd>
             <dt className="font-semibold text-gray-2">전화번호</dt>
             <dd>{detail.applicant.phone}</dd>

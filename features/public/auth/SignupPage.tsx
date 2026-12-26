@@ -15,6 +15,7 @@ import {
   verifyEmailCode,
 } from "@/features/public/api";
 import type { RegisterEnrollment } from "@/features/public/type";
+import { DEPARTMENTS } from "@/lib/departments";
 import {
   getUploadErrorMessage,
   IMAGE_UPLOAD_RULE,
@@ -57,36 +58,6 @@ const INITIAL_FORM: FormState = {
 };
 
 const PHONE_NUMBER_PATTERN = /^010\d{8}$/;
-
-const DEPARTMENTS = [
-  "신학과",
-  "간호학과",
-  "약학과",
-  "자유전공학부(창의)",
-  "자유전공학부(미래)",
-  "경영학과",
-  "글로벌한국학과",
-  "영어영문학과",
-  "상담심리학과",
-  "유아교육과",
-  "항공관광외국어학부",
-  "사회복지학과",
-  "음악학과",
-  "아트앤디자인학과",
-  "체육학과",
-  "물리치료학과",
-  "식품영양학과",
-  "동물자원과학과",
-  "바이오융합공학과",
-  "화학생명과학과",
-  "환경디자인원예학과",
-  "인공지능융합학부",
-  "컴퓨터공학부",
-  "건축학과(5년제)",
-  "건축학과(4년제)",
-  "데이터클라우드공학과",
-  "기타",
-];
 
 function makeBirthDate(year: string, month: string, day: string): string {
   if (!year || !month || !day) {

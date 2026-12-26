@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { canAccessAdmin } from "@/features/admin/permissions";
 import { getMyInfo } from "@/features/public/api";
 import { getSessionKey, subscribeAuthChange } from "@/lib/axios";
+import { formatCalendarTrackLabel } from "@/lib/memberLabels";
 import { getCalendarEvents, getProjectList } from "../api";
 import {
   buildCalendarCells,
@@ -97,21 +98,6 @@ function isCalendarTrack(
     value === "PM_DESIGN" ||
     value === "COMMON"
   );
-}
-
-/**
- * 트랙 enum 값을 화면 표시용 라벨로 변환합니다.
- */
-function getTrackLabel(track: CalendarTrackFilter | string): string {
-  if (track === "ALL") {
-    return "전체 일정";
-  }
-
-  if (track === "COMMON") {
-    return "공통 일정";
-  }
-
-  return track;
 }
 
 /**
@@ -492,7 +478,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
         id: `schedule-${item.id}`,
         type: "SCHEDULE" as const,
         title: item.title,
-        subtitle: `${getTrackLabel(item.track)} · ${formatDateTimeRangeLabel(
+        subtitle: `${formatCalendarTrackLabel(item.track)} · ${formatDateTimeRangeLabel(
           item.startAt,
           item.endAt,
         )}`,
@@ -564,7 +550,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
               </label>
             ) : (
               <p className="text-[12px] text-white/55">
-                {getTrackLabel(calendarTrackFilter)}
+                {formatCalendarTrackLabel(calendarTrackFilter)}
               </p>
             )}
           </div>
@@ -830,7 +816,7 @@ export default function MyCalendarSection({ user }: MyCalendarSectionProps) {
                                 eventItem.track,
                               )}`}
                             >
-                              {getTrackLabel(eventItem.track)}
+                              {formatCalendarTrackLabel(eventItem.track)}
                             </span>
                           </div>
                           <p className="mt-1 truncate font-semibold text-white">

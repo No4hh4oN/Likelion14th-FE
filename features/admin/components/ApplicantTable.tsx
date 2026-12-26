@@ -1,20 +1,5 @@
+import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import type { AdminApplicationListResponse } from "../type";
-
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "프론트엔드";
-  if (value === "BACKEND") return "백엔드";
-  if (value === "AI_ML") return "AI / ML";
-  if (value === "PM_DESIGN") return "기획 / 디자인";
-  return value;
-}
-
-function formatEnrollment(value: string) {
-  const upper = value?.toUpperCase?.() ?? "";
-  if (upper === "ENROLLED") return "재학";
-  if (upper === "LEAVE") return "휴학";
-  if (upper === "GRADUATED") return "졸업";
-  return value ?? "-";
-}
 
 function formatDateTime(value?: string | null) {
   if (!value) return "-";
@@ -49,6 +34,9 @@ type ApplicantTableProps = {
   onSelectApplication?: (applicationId: number) => void;
 };
 
+/**
+ * 서류 지원자 목록 표입니다. 상세 패널이 열려 폭이 좁으면 compact로 일부 열을 숨깁니다.
+ */
 export default function ApplicantTable({
   result,
   isLoading,
@@ -104,10 +92,10 @@ export default function ApplicantTable({
                 {!compact && <td>{result.page.page * result.page.size + index + 1}</td>}
                 {!compact && <td className="truncate px-3 text-left">{item.department}</td>}
                 <td>{item.studentNoPrefix}</td>
-                <td>{formatPart(item.applyPart)}</td>
+                <td>{formatPartLabel(item.applyPart, "korean")}</td>
                 {!compact && (
                   <td>
-                    {item.grade}학년 {formatEnrollment(item.enrollment)}
+                    {item.grade}학년 {formatEnrollmentLabel(item.enrollment)}
                   </td>
                 )}
                 {!compact && (

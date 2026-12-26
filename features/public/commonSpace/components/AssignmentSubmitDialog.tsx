@@ -9,7 +9,7 @@ import {
 } from "@/lib/uploadValidation";
 import type { AssignmentSubmittedFile } from "../types";
 import type { CommonSpaceAssignmentSubmissionRequest } from "../assignments/types";
-import { normalizeCommonSpaceAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 
 /**
  * 과제 제출 파일의 허용 기준이다. 모든 형식을 받으므로 용량만 제한한다.
@@ -82,7 +82,7 @@ async function resolveAssignmentSubmittedFileAsUploadFile(
     throw new Error("기존 첨부파일 URL이 없습니다.");
   }
 
-  const resolvedFileUrl = normalizeCommonSpaceAssetUrl(file.url) ?? file.url;
+  const resolvedFileUrl = normalizeAssetUrl(file.url) ?? file.url;
   const response = await fetch(resolvedFileUrl);
 
   if (!response.ok) {

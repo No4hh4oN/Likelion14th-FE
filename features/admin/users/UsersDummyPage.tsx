@@ -2,41 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { DEPARTMENTS } from "@/lib/departments";
 import { getAdminUserDetail, getAdminUsers } from "../api";
 import type { AdminUserDetail, AdminUserListItem } from "../type";
-
-/**
- * 회원가입 화면의 학과 enum과 동일하게 맞춘 사용자 관리 학과 필터 옵션이다.
- */
-const ADMIN_USER_DEPARTMENT_OPTIONS = [
-  "신학과",
-  "간호학과",
-  "약학과",
-  "자유전공학부(창의)",
-  "자유전공학부(미래)",
-  "경영학과",
-  "글로벌한국학과",
-  "영어영문학과",
-  "상담심리학과",
-  "유아교육과",
-  "항공관광외국어학부",
-  "사회복지학과",
-  "음악학과",
-  "아트앤디자인학과",
-  "체육학과",
-  "물리치료학과",
-  "식품영양학과",
-  "동물자원과학과",
-  "바이오융합공학과",
-  "화학생명과학과",
-  "환경디자인원예학과",
-  "인공지능융합학부",
-  "컴퓨터공학부",
-  "건축학과(5년제)",
-  "건축학과(4년제)",
-  "데이터클라우드공학과",
-  "기타",
-] as const;
 
 /**
  * 사용자 관리 목록이 지원할 정렬 키다.
@@ -398,7 +366,7 @@ export default function UsersDummyPage() {
               className="h-11 w-full rounded-md border border-[#5d6478] bg-[#454c5d] px-3 text-white outline-none"
             >
               <option value="ALL">전체 학과</option>
-              {ADMIN_USER_DEPARTMENT_OPTIONS.map((department) => (
+              {DEPARTMENTS.map((department) => (
                 <option key={department} value={department}>
                   {department}
                 </option>

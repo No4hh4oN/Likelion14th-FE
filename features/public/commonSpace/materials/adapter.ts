@@ -1,6 +1,6 @@
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
-import { normalizeCommonSpaceAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 import {
   isCommonSpaceNoticeNew,
   toCommonSpaceNoticeCommentItem,
@@ -100,7 +100,7 @@ export function buildCommonSpaceMaterialListParams(
 export function toCommonSpaceMaterialListItem(
   item: CommonSpaceMaterialSummaryApiItem,
 ): CommonSpaceMaterialListItem {
-  const normalizedThumbnailSrc = normalizeCommonSpaceAssetUrl(
+  const normalizedThumbnailSrc = normalizeAssetUrl(
     item.thumbnailImageUrl,
   );
 
@@ -145,7 +145,7 @@ export function toCommonSpaceMaterialAttachment(
   return {
     id: file.fileId,
     name: file.originalFileName,
-    url: normalizeCommonSpaceAssetUrl(file.fileUrl) ?? file.fileUrl,
+    url: normalizeAssetUrl(file.fileUrl) ?? file.fileUrl,
   };
 }
 

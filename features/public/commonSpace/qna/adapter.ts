@@ -1,6 +1,6 @@
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
-import { normalizeCommonSpaceAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 import {
   DEFAULT_COMMON_SPACE_QNA_PAGE,
   DEFAULT_COMMON_SPACE_QNA_PAGE_SIZE,
@@ -130,7 +130,7 @@ export function toCommonSpaceQnaAttachment(
   return {
     id: file.fileId,
     name: file.originalFileName,
-    url: normalizeCommonSpaceAssetUrl(file.fileUrl) ?? file.fileUrl,
+    url: normalizeAssetUrl(file.fileUrl) ?? file.fileUrl,
   };
 }
 
@@ -142,7 +142,7 @@ export function toCommonSpaceQnaAnswerImage(
 ): CommonSpaceQnaAnswerImage {
   return {
     id: `qna-answer-image-${file.fileId}`,
-    src: normalizeCommonSpaceAssetUrl(file.fileUrl) ?? file.fileUrl,
+    src: normalizeAssetUrl(file.fileUrl) ?? file.fileUrl,
     alt: file.originalFileName,
   };
 }

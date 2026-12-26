@@ -1,12 +1,5 @@
+import { formatPartLabel } from "@/lib/memberLabels";
 import type { AdminFinalPendingPassListResponse } from "../type";
-
-function formatPart(value: string) {
-  if (value === "FRONTEND") return "FRONTEND";
-  if (value === "BACKEND") return "BACKEND";
-  if (value === "AI_ML") return "AI / ML";
-  if (value === "PM_DESIGN") return "PM / DESIGN";
-  return value;
-}
 
 type FinalPendingPassTableProps = {
   result: AdminFinalPendingPassListResponse;
@@ -17,6 +10,9 @@ type FinalPendingPassTableProps = {
   onSelectApplication?: (applicationId: number) => void;
 };
 
+/**
+ * 최종 예비 합격자 목록 표입니다. 상세 패널이 열려 폭이 좁으면 compact로 일부 열을 숨깁니다.
+ */
 export default function FinalPendingPassTable({
   result,
   isLoading,
@@ -68,7 +64,7 @@ export default function FinalPendingPassTable({
               >
                 {!compact && <td>{result.page.page * result.page.size + index + 1}</td>}
                 <td>{item.applicationId}</td>
-                <td>{formatPart(item.applyPart)}</td>
+                <td>{formatPartLabel(item.applyPart, "spaced")}</td>
                 <td>
                   {typeof item.interviewAvgScore === "number"
                     ? item.interviewAvgScore.toFixed(1)

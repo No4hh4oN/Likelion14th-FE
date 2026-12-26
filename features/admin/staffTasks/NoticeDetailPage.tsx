@@ -16,7 +16,7 @@ import {
   updateAdminNotice,
   uploadAdminNoticeFiles,
 } from "../api";
-import { normalizeAdminAssetUrl } from "../url";
+import { normalizeAssetUrl } from "@/lib/assetUrl";
 import StaffTasksShell from "./StaffTasksShell";
 
 type NoticeDetailPageProps = {
@@ -333,7 +333,7 @@ export default function NoticeDetailPage({ noticeId }: NoticeDetailPageProps) {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#434b5e] px-3 py-2"
                   >
                     <a
-                      href={normalizeAdminAssetUrl(file.fileUrl)}
+                      href={normalizeAssetUrl(file.fileUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className="hover:text-main-1"
