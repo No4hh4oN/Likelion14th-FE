@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { formatKst } from "@/lib/dateTime";
 import { getMyProfile } from "@/features/public/mypage/api";
 import type { MyPageUserApiResponse, UserRole } from "@/features/public/mypage/types";
 import {
@@ -115,21 +116,12 @@ function toQnaViewerInfo(profile: MyPageUserApiResponse | null): QnaViewerInfo {
 
 /**
  * 질의응답 상세 날짜 문자열을 화면용 형식으로 변환한다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 `YYYY. M. D. HH:mm` 문구. 해석할 수 없으면 `-`
  */
 function formatQnaDateTime(value: string) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-
-  return `${year}. ${month}. ${day}. ${hours}:${minutes}`;
+  return formatKst(value, "YYYY. M. D. HH:mm");
 }
 
 /**

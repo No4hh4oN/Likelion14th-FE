@@ -1,3 +1,5 @@
+import { formatKst } from "@/lib/dateTime";
+
 export type MaterialCardProps = {
   title: string;
   summary?: string;
@@ -7,18 +9,14 @@ export type MaterialCardProps = {
   onClick?: () => void;
 };
 
+/**
+ * 세션 자료 작성일을 카드의 `YYYY. MM. DD.` 형식으로 변환한다.
+ *
+ * @param value 서버에서 받은 작성 시각
+ * @returns 한국 시간 기준 작성일. 해석할 수 없으면 `-`
+ */
 function formatMaterialCardDate(value: string) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}. ${month}. ${day}.`;
+  return formatKst(value, "YYYY. MM. DD.");
 }
 
 export default function MaterialCard({
