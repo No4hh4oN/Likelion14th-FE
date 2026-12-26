@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import QnaAnswersSection from "../components/QnaAnswersSection";
 import {
   extractCommonSpaceQnaTextContent,
   getRenderableCommonSpaceQnaHtml,
@@ -95,6 +98,31 @@ describe("normalizeCommonSpaceQnaHtml", () => {
     );
   });
 
+  it("허용 서식이 있는 질문 본문은 화면에서도 서식을 유지한다", () => {
+    const html =
+      '<p><strong>굵게</strong> <u>밑줄</u> <span style="color:#ff0000">색상</span></p><ul><li>목록</li></ul>';
+
+    expect(getRenderableCommonSpaceQnaHtml(html)).toBe(html);
+  });
+
+  it.each([
+    "if (a < b)",
+    "Map<String, Integer>",
+    "a && b",
+    "<script>alert(1)</script>",
+    "&lt;",
+    "a\u00a0 b",
+  ])("편집기에 태그 없이 입력한 한 줄 %j를 입력한 글자 그대로 표시한다", (text) => {
+    const editor = document.createElement("div");
+    editor.textContent = text;
+    const savedHtml = normalizeCommonSpaceQnaHtml(editor.innerHTML);
+    const container = document.createElement("div");
+    container.innerHTML = getRenderableCommonSpaceQnaHtml(savedHtml);
+
+    expect(container.textContent).toBe(text);
+    expect(findUnsafeMarkup(savedHtml)).toEqual([]);
+  });
+
   it("공백만 있으면 빈 문자열을 반환한다", () => {
     expect(normalizeCommonSpaceQnaHtml(" \n ")).toBe("");
   });
@@ -121,10 +149,64 @@ describe("extractCommonSpaceQnaTextContent", () => {
     expect(extractCommonSpaceQnaTextContent("<p>질문&nbsp;<b>내용</b></p>")).toBe("질문 내용");
   });
 
-  it.each(["", "<p><br></p>", "<div>&nbsp;</div>", '<img src="x">'])(
+  it.each(["", "&nbsp;", "<p><br></p>", "<div>&nbsp;</div>", '<img src="x">'])(
     "글자가 없는 본문 %j를 빈 입력으로 판정한다",
     (value) => {
       expect(extractCommonSpaceQnaTextContent(value)).toBe("");
     },
   );
+});
+
+describe("QnaAnswersSection 답변 본문", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  /** 답변 하나를 실제 답변 목록 컴포넌트로 그린 뒤 본문 요소를 반환합니다. */
+  function renderAnswerBody(content: string) {
+    act(() => {
+      root.render(
+        createElement(QnaAnswersSection, {
+          qnaId: 1,
+          answers: [
+            {
+              id: 1,
+              authorName: "운영진",
+              content,
+              createdAt: "2026-01-01T00:00:00",
+              updatedAt: "2026-01-01T00:00:00",
+              attachments: [],
+              images: [],
+            },
+          ],
+        }),
+      );
+    });
+
+    return container.querySelector("article .whitespace-pre-wrap");
+  }
+
+  it.each([
+    "Map<String, Integer> scores = new HashMap<>();\nList<String> names;\n\n  if (a < b && c > d) {}",
+    "<script>alert(1)</script>",
+    "<div>첫 줄</div>\n<b>둘째 줄</b>",
+    "<img src=x onerror=alert(1)>",
+    "&lt;div&gt; &amp; &nbsp;",
+  ])("답변 %j를 요소로 해석하지 않고 원문 그대로 표시한다", (content) => {
+    const body = renderAnswerBody(content);
+
+    expect(body?.textContent).toBe(content);
+    expect(body?.childElementCount).toBe(0);
+  });
 });
