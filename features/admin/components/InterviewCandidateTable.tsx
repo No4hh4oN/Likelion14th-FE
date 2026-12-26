@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { formatKst } from "@/lib/dateTime";
 import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import type {
   AdminInterviewCandidateListItem,
@@ -31,30 +32,14 @@ type SortableItem = AdminInterviewCandidateListItem & {
   rowNumber: number;
 };
 
+/**
+ * 면접 시작 일시를 목록의 `YY.MM.DD HH:mm` 형식으로 표시합니다.
+ *
+ * @param startAt 서버에서 받은 면접 시작 일시
+ * @returns 한국 시간 기준 문구. 예약이 없거나 해석할 수 없으면 `-`
+ */
 function formatInterviewSlot(startAt?: string | null) {
-  if (!startAt) return "-";
-
-  const date = new Date(startAt);
-  if (Number.isNaN(date.getTime())) return "-";
-
-  const formatter = new Intl.DateTimeFormat("ko-KR", {
-    year: "2-digit",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Seoul",
-  });
-  const parts = formatter.formatToParts(date);
-  const valueByType = Object.fromEntries(
-    parts.map((part) => [part.type, part.value]),
-  ) as Record<string, string>;
-
-  return (
-    [valueByType.year, valueByType.month, valueByType.day].join(".") +
-    ` ${valueByType.hour}:${valueByType.minute}`
-  );
+  return formatKst(startAt, "YY.MM.DD HH:mm");
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { formatKst } from "@/lib/dateTime";
 import type { InterviewReservation } from "../type";
 
 type ReservedSectionProps = {
@@ -9,30 +10,21 @@ type ReservedSectionProps = {
   location?: string | null;
 };
 
-const DATE_WITH_TZ_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
+/**
+ * 예약한 면접 날짜를 표시합니다.
+ *
+ * @param value 서버에서 받은 면접 일시
+ * @returns `3월 15일 (일)` 형식의 문자열. 해석할 수 없으면 `-`
+ */
+const formatKstDate = (value: string) => formatKst(value, "M월 D일 (ddd)");
 
-const parseDateWithKstFallback = (value: string) => {
-  const normalized = DATE_WITH_TZ_PATTERN.test(value)
-    ? value
-    : `${value}+09:00`;
-  return new Date(normalized);
-};
-
-const formatKstDate = (value: string) =>
-  new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-  }).format(parseDateWithKstFallback(value));
-
-const formatKstTime = (value: string) =>
-  new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(parseDateWithKstFallback(value));
+/**
+ * 예약한 면접 시각을 표시합니다.
+ *
+ * @param value 서버에서 받은 면접 일시
+ * @returns `HH:mm` 형식의 문자열. 해석할 수 없으면 `-`
+ */
+const formatKstTime = (value: string) => formatKst(value, "HH:mm");
 
 export default function ReservedSection({
   reservation,

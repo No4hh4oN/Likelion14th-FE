@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { getActiveRecruitment } from "@/features/public/home/api";
 import { buildAuthRedirectUrl, isLoginRequired } from "@/lib/authRedirect";
 import { getAccessToken } from "@/lib/axios";
+import { formatKst, getKstDateTimeParts } from "@/lib/dateTime";
 import {
   getApplicationForResult,
   getDashboardForResult,
@@ -14,23 +15,6 @@ import {
 } from "./api";
 import { normalizeStatus, resolveResultStatus } from "./status";
 import type { RecruitmentDetailResponse, ResultStatus } from "./type";
-
-/**
- * 타임존 정보가 없는 날짜 문자열을 KST로 해석하기 위한 패턴입니다.
- */
-const DATE_WITH_TZ_PATTERN = /(Z|[+-]\d{2}:\d{2})$/;
-
-/**
- * 엔트리 페이지의 발표 안내 문구에 사용할 날짜 포맷터입니다.
- */
-const ANNOUNCEMENT_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul",
-  month: "long",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: false,
-});
 
 /**
  * 모집 정보나 지원 상태를 조회하지 못했을 때의 안내 문구입니다.
@@ -52,37 +36,14 @@ type AnnouncementMeta = {
  * KST 기준 발표 시각 문자열을 화면 문구에 맞게 포맷합니다.
  *
  * @param value 서버에서 내려준 발표 시각
- * @returns `3월 13일 10시` 형식의 문자열
+ * @returns `3월 13일 10시` 형식의 문자열. 정각이 아니면 분까지 표시하고, 해석할 수 없으면 `추후 공지`
  */
-const formatAnnouncementAt = (value: string | null | undefined) => {
-  if (!value) {
-    return "추후 공지";
-  }
-
-  const normalized = DATE_WITH_TZ_PATTERN.test(value)
-    ? value
-    : `${value}+09:00`;
-  const date = new Date(normalized);
-
-  if (Number.isNaN(date.getTime())) {
-    return "추후 공지";
-  }
-
-  const parts = ANNOUNCEMENT_FORMATTER.formatToParts(date);
-  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-
-  const month = getPart("month");
-  const day = getPart("day");
-  const hour = getPart("hour");
-  const minute = getPart("minute");
-
-  if (minute === "00") {
-    return `${month} ${day}일 ${hour}시`;
-  }
-
-  return `${month} ${day}일 ${hour}:${minute}`;
-};
+const formatAnnouncementAt = (value: string | null | undefined) =>
+  formatKst(
+    value,
+    getKstDateTimeParts(value)?.minute === 0 ? "M월 D일 HH시" : "M월 D일 HH:mm",
+    "추후 공지",
+  );
 
 /**
  * 모집 정보와 현재 상태를 바탕으로 엔트리 페이지 제목과 발표 시각 문구를 결정합니다.

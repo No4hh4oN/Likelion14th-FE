@@ -8,6 +8,7 @@
 - `app/`은 라우팅과 레이아웃만 담당하고, 실제 화면/비즈니스 로직은 `features/` 아래 도메인 단위로 둡니다.
 - 지원서 작성 화면(`features/public/apply/`)은 `page.tsx`에서 조립만 하고, 조회·저장·업로드는 `hooks/`, 입력 섹션은 `components/`, 순수 변환은 `applicationForm.ts` 등 최상위 모듈에 둡니다. 모든 쓰기 요청은 `useApplicationSession`의 `runWrite`로 실행합니다.
 - 여러 영역에서 재사용되는 레이아웃, UI, 유틸은 기존 위치와 패턴을 먼저 확인한 뒤 `components/` 또는 `lib/`로 분리합니다.
+- 공통 유틸은 새로 만들기 전에 `lib/`를 먼저 확인합니다: 날짜·시간 `dateTime.ts`, 학과 목록 `departments.ts`, 파트·재적 표시 `memberLabels.ts`, 에셋 URL `assetUrl.ts`.
 - 기존 사용자 변경사항을 되돌리지 않습니다. 작업 범위와 무관한 파일은 수정하지 않습니다.
 
 ## 주석 규칙
@@ -35,7 +36,7 @@ function parsePartParam(value: string | null) {
 - 코드와 `api-docs.json`이 다르면 임의로 추측하지 말고 `api-docs.json`을 기준으로 구현하되, 명세가 모호하거나 실제 동작과 충돌하는 부분은 작업 결과에 명시합니다.
 - API 응답과 요청 payload는 `features/**/type.ts` 또는 도메인별 `types.ts`에 명확히 타입을 둡니다.
 - `unknown`이나 넓은 `string` union은 API 명세가 불완전할 때만 사용하고, 화면 진입부에서 가능한 한 정규화합니다.
-- 날짜/시간은 사용자 화면 기준으로 `Asia/Seoul`을 명시해 포맷팅합니다.
+- 날짜/시간은 사용자 화면 기준으로 `Asia/Seoul`을 명시해 포맷팅합니다. 서버 일시의 해석·표시·마감·D-Day·오늘 날짜 계산은 `lib/dateTime.ts`를 사용하고, `new Date(문자열)`이나 `Date.parse`로 직접 해석하지 않습니다. 해석할 수 없는 값은 `-`로 표시합니다.
 - URL 쿼리, route param, enum-like 문자열은 별도 파서/정규화 함수로 검증한 뒤 사용합니다.
 
 ## Admin 작업 규칙

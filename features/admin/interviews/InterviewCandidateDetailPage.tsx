@@ -1,6 +1,7 @@
 "use client";
 
 import { getMyInfo } from "@/features/public/api";
+import { formatKst } from "@/lib/dateTime";
 import { formatEnrollmentLabel, formatPartLabel } from "@/lib/memberLabels";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -47,18 +48,14 @@ type InterviewCandidateDetailPageProps = {
 /** 상세 화면에서 선택할 수 있는 탭입니다. */
 type DetailTab = "document" | "score" | "review";
 
+/**
+ * 서버 일시를 상세 화면의 `YYYY. MM. DD. HH:mm` 형식으로 표시합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 문구. 해석할 수 없으면 `-`
+ */
 function formatDateTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("ko-KR", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Seoul",
-  }).format(date);
+  return formatKst(value, "YYYY. MM. DD. HH:mm");
 }
 
 function formatFileSize(size: number) {

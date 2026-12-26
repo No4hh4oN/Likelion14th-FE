@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import clsx from "clsx";
-import { parseDateWithKstFallback } from "../dateTime";
+import { formatKst, toKstTimestamp } from "@/lib/dateTime";
 import { INTERVIEW_SLOT_NOTICES, isSelectableInterviewSlot } from "../status";
 import type {
   InterviewReservation,
@@ -32,70 +32,12 @@ type PassedSectionProps = {
 };
 
 /**
- * 면접 슬롯을 한국 시간 기준으로 화면에 표시하기 위한 포맷터입니다.
- */
-const KST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Seoul",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
-/**
- * 확인 모달에 표시할 면접 날짜 포맷터입니다. 예약 완료 화면과 같은 형식을 사용합니다.
- */
-const KST_DATE_FORMATTER = new Intl.DateTimeFormat("ko-KR", {
-  timeZone: "Asia/Seoul",
-  month: "long",
-  day: "numeric",
-  weekday: "short",
-});
-
-/**
- * Intl 포맷 결과에서 원하는 타입의 값을 꺼냅니다.
- *
- * @param parts formatToParts 결과 배열
- * @param type 추출할 파트 타입
- * @returns 해당 타입의 문자열 값
- */
-const getPart = (
-  parts: Intl.DateTimeFormatPart[],
-  type: Intl.DateTimeFormatPartTypes,
-) => parts.find((part) => part.type === type)?.value ?? "";
-
-/**
- * 면접 슬롯 날짜를 연/월/일/시/분 단위 문자열로 분해합니다.
- *
- * @param value 서버 날짜 문자열
- * @returns KST 기준 날짜 파트
- */
-const getKstDateTimeParts = (value: string) => {
-  const parts = KST_DATE_TIME_FORMATTER.formatToParts(
-    parseDateWithKstFallback(value),
-  );
-
-  return {
-    year: getPart(parts, "year"),
-    month: getPart(parts, "month"),
-    day: getPart(parts, "day"),
-    hour: getPart(parts, "hour"),
-    minute: getPart(parts, "minute"),
-  };
-};
-
-/**
  * 슬롯 시작 시각을 `YYYY-MM-DD` 형식의 키로 변환합니다.
  *
  * @param value 서버 날짜 문자열
  * @returns 일 단위 식별 키
  */
-const toDayKey = (value: string) => {
-  const { year, month, day } = getKstDateTimeParts(value);
-  return `${year}-${month}-${day}`;
-};
+const toDayKey = (value: string) => formatKst(value, "YYYY-MM-DD");
 
 /**
  * 슬롯 시간을 `HH:mm` 형식으로 표시합니다.
@@ -103,19 +45,16 @@ const toDayKey = (value: string) => {
  * @param value 서버 날짜 문자열
  * @returns 시/분 문자열
  */
-const formatTime = (value: string) => {
-  const { hour, minute } = getKstDateTimeParts(value);
-  return `${hour}:${minute}`;
-};
+const formatTime = (value: string) => formatKst(value, "HH:mm");
 
 /**
- * 확인 모달에 표시할 슬롯의 날짜와 시간 범위를 생성합니다.
+ * 확인 모달에 표시할 슬롯의 날짜와 시간 범위를 생성합니다. 날짜는 예약 완료 화면과 같은 형식을 사용합니다.
  *
  * @param slot 사용자가 선택한 면접 슬롯
  * @returns `3월 15일 (일) / 14:00-14:10` 형식의 문자열
  */
 const formatSlotDateTime = (slot: InterviewSlot) =>
-  `${KST_DATE_FORMATTER.format(parseDateWithKstFallback(slot.startAt))} / ${formatTime(slot.startAt)}-${formatTime(slot.endAt)}`;
+  `${formatKst(slot.startAt, "M월 D일 (ddd)")} / ${formatTime(slot.startAt)}-${formatTime(slot.endAt)}`;
 
 /**
  * 일자 키에서 월 단위 키(`YYYY-MM`)를 추출합니다.
@@ -264,7 +203,7 @@ export default function PassedSection({
     });
 
     Object.values(grouped).forEach((bucket) => {
-      bucket.sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+      bucket.sort((a, b) => toKstTimestamp(a.startAt) - toKstTimestamp(b.startAt));
     });
 
     return grouped;

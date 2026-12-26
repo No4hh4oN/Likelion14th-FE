@@ -24,8 +24,10 @@ import {
   toApiDateTimeValue,
   toDateKey,
   toKstDateParts,
+  toTimestamp,
   type DisplayMonth,
 } from "@/features/public/mypage/calendarUtils";
+import { isValidKstDateTime } from "@/lib/dateTime";
 import { formatCalendarTrackLabel } from "@/lib/memberLabels";
 
 /** 트랙 필터 드롭다운에 표시할 선택지입니다. */
@@ -138,39 +140,14 @@ function buildDefaultFormState(
   };
 }
 
-/** 일정 일시에서 연·월·일·시·분·초를 읽기 위한 패턴입니다. 초와 오프셋은 생략할 수 있고, 오프셋은 시 00-23, 분 00-59만 허용합니다. */
-const EVENT_DATE_TIME_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
-
 /**
- * 일정 일시가 4자리 연도(`0001`-`9999`)의 실제 달력 날짜와 시각인지 확인합니다.
- * `Date.UTC`는 0-99년을 1900년대로 보정하므로, 연도를 그대로 해석하는 `setUTCFullYear`로 날짜를 만들어 원문과 비교합니다.
+ * 일정 일시가 `T`로 날짜와 시각을 구분한 4자리 연도(`0001`-`9999`)의 실제 달력 날짜와 시각인지 확인합니다.
  *
  * @param value 상세 응답이나 요청에 담을 일시 문자열
  * @returns 실제로 존재하는 일시면 true
  */
 function isValidEventDateTime(value: string): boolean {
-  const match = EVENT_DATE_TIME_PATTERN.exec(value);
-  if (!match) {
-    return false;
-  }
-
-  const [year, month, day, hour, minute, second] = match
-    .slice(1)
-    .map((part) => Number(part ?? 0));
-  /** 원문 연·월·일을 되돌려 비교할 기준 날짜입니다. 없는 날짜면 보정되어 원문과 달라집니다. */
-  const calendarDate = new Date(0);
-  calendarDate.setUTCFullYear(year, month - 1, day);
-
-  return (
-    year >= 1 &&
-    calendarDate.getUTCFullYear() === year &&
-    calendarDate.getUTCMonth() === month - 1 &&
-    calendarDate.getUTCDate() === day &&
-    hour <= 23 &&
-    minute <= 59 &&
-    second <= 59
-  );
+  return value.includes("T") && isValidKstDateTime(value);
 }
 
 /**
@@ -295,7 +272,7 @@ export default function CalendarManageSection() {
         setListResult({
           condition,
           rows: [...response.events].sort(
-            (a, b) => Date.parse(a.startAt) - Date.parse(b.startAt),
+            (a, b) => toTimestamp(a.startAt) - toTimestamp(b.startAt),
           ),
         });
       })

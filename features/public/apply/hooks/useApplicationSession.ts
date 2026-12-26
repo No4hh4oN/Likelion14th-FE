@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isDocumentOpenPhase } from "@/features/public/recruitmentPhase";
 import { AUTH_CHANGED_EVENT, getAccessToken } from "@/lib/axios";
+import { toKstTimestamp } from "@/lib/dateTime";
 import { getUploadErrorMessage } from "@/lib/uploadValidation";
 import { getAccountKey } from "../accountKey";
 import {
@@ -15,7 +16,6 @@ import {
   normalizeStatus,
   restoreApplicationValues,
 } from "../applicationForm";
-import { parseKstDateTime } from "../kstDateTime";
 import type {
   ActiveRecruitmentResponse,
   ApplicationStatus,
@@ -221,9 +221,9 @@ export function useApplicationSession(
         }
 
         /** 지원 시작 시각(ms)입니다. */
-        const start = parseKstDateTime(recruitment.startAt);
+        const start = toKstTimestamp(recruitment.startAt);
         /** 지원 종료 시각(ms)입니다. */
-        const end = parseKstDateTime(recruitment.endAt);
+        const end = toKstTimestamp(recruitment.endAt);
         /** 지원 기간과 비교할 현재 시각(ms)입니다. */
         const now = Date.now();
 

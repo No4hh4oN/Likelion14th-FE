@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { EMPTY_DATE_LABEL, formatKst, getKstDayDiff } from "@/lib/dateTime";
 import AssignmentCard from "../components/AssignmentCard";
 import DetailAttachmentList from "../components/DetailAttachmentList";
 import {
@@ -49,57 +50,40 @@ const ASSIGNMENT_DETAIL_REFRESH_ERROR_MESSAGE =
 
 /**
  * 과제 상세 날짜 문자열을 화면용 형식으로 변환한다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 `YYYY. M. D. HH:mm` 문구. 해석할 수 없으면 `-`
  */
 function formatAssignmentDateTime(value: string) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-
-  return `${year}. ${month}. ${day}. ${hours}:${minutes}`;
+  return formatKst(value, "YYYY. M. D. HH:mm");
 }
 
 /**
- * D-Day 박스에 노출할 남은 날짜 문자열을 계산한다.
+ * D-Day 박스에 노출할 남은 날짜 문자열을 한국 달력 기준으로 계산한다.
+ *
+ * @param deadlineAt 서버에서 받은 마감 시각
+ * @param referenceNowAt 현재 시각 대신 사용할 기준 시각
+ * @returns 남은 일수 문구. 마감 당일이거나 지났으면 `D-Day`, 해석할 수 없으면 `-`
  */
 function formatAssignmentDday(deadlineAt: string, referenceNowAt?: string) {
-  const deadlineDate = new Date(deadlineAt);
+  const dayDiff = getKstDayDiff(deadlineAt, referenceNowAt || new Date());
 
-  if (Number.isNaN(deadlineDate.getTime())) {
-    return "D-Day";
+  if (dayDiff === null) {
+    return EMPTY_DATE_LABEL;
   }
 
-  const today = referenceNowAt ? new Date(referenceNowAt) : new Date();
-  const diffTime = deadlineDate.getTime() - today.getTime();
-  const diffDays = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
-
-  return `D-${diffDays}`;
+  return dayDiff > 0 ? `D-${dayDiff}` : "D-Day";
 }
 
 /**
  * D-Day 박스에 노출할 날짜 범위를 화면용 형식으로 변환한다.
+ *
+ * @param startAt 서버에서 받은 시작 시각
+ * @param endAt 서버에서 받은 마감 시각
+ * @returns 한국 시간 기준 `YYYY. MM. DD. - YYYY. MM. DD.` 문구. 해석할 수 없는 쪽은 `-`
  */
 function formatAssignmentDateRange(startAt: string, endAt: string) {
-  const startDate = new Date(startAt);
-  const endDate = new Date(endAt);
-
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-    return `${startAt} - ${endAt}`;
-  }
-
-  const formatDate = (date: Date) =>
-    `${date.getFullYear()}. ${String(date.getMonth() + 1).padStart(2, "0")}. ${String(
-      date.getDate(),
-    ).padStart(2, "0")}.`;
-
-  return `${formatDate(startDate)} - ${formatDate(endDate)}`;
+  return `${formatKst(startAt, "YYYY. MM. DD.")} - ${formatKst(endAt, "YYYY. MM. DD.")}`;
 }
 
 /**

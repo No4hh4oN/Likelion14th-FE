@@ -10,6 +10,12 @@ import {
 import { commonSpaceAssignmentApiDataSource } from "@/features/public/commonSpace/assignments/source";
 import type { CommonSpaceAssignmentListItem } from "@/features/public/commonSpace/assignments/types";
 import type { CommonSpacePartId } from "@/features/public/commonSpace/types";
+import {
+  EMPTY_DATE_LABEL,
+  getKstDayDiff,
+  isKstPast,
+  toKstTimestamp,
+} from "@/lib/dateTime";
 import type { MyPageUser, UserTrack } from "../types";
 
 type MyAssignmentsTabProps = {
@@ -90,38 +96,38 @@ function getAssignmentPartLabel(partId: CommonSpacePartId) {
 }
 
 /**
- * 마감일까지 남은 날짜를 D-Day 형식으로 변환합니다.
+ * 마감일까지 남은 날짜를 한국 달력 기준 D-Day 형식으로 변환합니다.
+ *
+ * @param deadlineAt 서버에서 받은 마감 시각
+ * @param now 기준 시각
+ * @returns 남은 일수 문구. 마감 당일은 `D-Day`, 지났으면 `종료`, 해석할 수 없으면 `-`
  */
 function formatAssignmentDday(deadlineAt: string, now: Date = new Date()) {
-  const deadlineDate = new Date(deadlineAt);
+  const dayDiff = getKstDayDiff(deadlineAt, now);
 
-  if (Number.isNaN(deadlineDate.getTime())) {
-    return "-";
+  if (dayDiff === null) {
+    return EMPTY_DATE_LABEL;
   }
 
-  const diffTime = deadlineDate.getTime() - now.getTime();
-
-  if (diffTime < 0) {
+  if (isKstPast(deadlineAt, now)) {
     return "종료";
   }
 
-  return `D-${Math.ceil(diffTime / (1000 * 60 * 60 * 24))}`;
+  return dayDiff > 0 ? `D-${dayDiff}` : "D-Day";
 }
 
 /**
  * 과제가 현재 진행 중인지 판별합니다.
+ *
+ * @param assignment 확인할 과제
+ * @param now 기준 시각
+ * @returns 마감 전이면 true. 마감 시각을 해석할 수 없으면 false
  */
 function isOngoingAssignment(
   assignment: CommonSpaceAssignmentListItem,
   now: Date = new Date(),
 ) {
-  const deadlineDate = new Date(assignment.deadlineAt);
-
-  if (Number.isNaN(deadlineDate.getTime())) {
-    return false;
-  }
-
-  return deadlineDate.getTime() >= now.getTime();
+  return toKstTimestamp(assignment.deadlineAt) >= now.getTime();
 }
 
 /**
@@ -142,8 +148,8 @@ function sortAssignments(items: CommonSpaceAssignmentListItem[]) {
     }
 
     return aIsOngoing
-      ? Date.parse(a.deadlineAt) - Date.parse(b.deadlineAt)
-      : Date.parse(b.deadlineAt) - Date.parse(a.deadlineAt);
+      ? toKstTimestamp(a.deadlineAt, 0) - toKstTimestamp(b.deadlineAt, 0)
+      : toKstTimestamp(b.deadlineAt, 0) - toKstTimestamp(a.deadlineAt, 0);
   });
 }
 
@@ -192,15 +198,17 @@ function mergeAssignments(items: CommonSpaceAssignmentListItem[]) {
 /**
  * 과제 카드 데이터를 마이페이지 표 한 줄 데이터로 변환합니다.
  * 제출 상태를 확인하지 못한 과제는 마감 여부와 관계없이 미제출이나 제출하기로 표시하지 않습니다.
+ *
+ * @param assignment 과제 카드 데이터
+ * @param now 마감 여부와 D-Day의 기준 시각
+ * @returns 표 한 줄 데이터. 마감 시각을 해석할 수 없으면 기간을 `-`로 표시
  */
 function toMyAssignmentsTableRow(
   assignment: CommonSpaceAssignmentListItem,
   now: Date = new Date(),
 ): MyAssignmentsTableRow {
   const isEnded = !isOngoingAssignment(assignment, now);
-  const periodLabel = isEnded
-    ? "종료"
-    : formatAssignmentDday(assignment.deadlineAt, now);
+  const periodLabel = formatAssignmentDday(assignment.deadlineAt, now);
 
   if (assignment.submissionState === "unknown") {
     return {
@@ -472,7 +480,8 @@ export default function MyAssignmentsTab({ user }: MyAssignmentsTabProps) {
   const highlightedAssignment = useMemo(
     () =>
       [...actionRequiredAssignments].sort(
-        (a, b) => Date.parse(a.deadlineAt) - Date.parse(b.deadlineAt),
+        (a, b) =>
+          toKstTimestamp(a.deadlineAt, 0) - toKstTimestamp(b.deadlineAt, 0),
       )[0] ?? null,
     [actionRequiredAssignments],
   );

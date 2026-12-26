@@ -1,6 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  formatKst,
+  getKstTodayIsoDate,
+  getKstTodayParts,
+} from "@/lib/dateTime";
 import { getMyAttendance, getMyAttendanceByDate } from "../api";
 import type {
   AttendanceStatus,
@@ -44,36 +49,30 @@ const ATTENDANCE_SUMMARY_CARD_CLASS_NAME: Record<AttendanceStatus, string> = {
 };
 
 /**
- * Date 객체를 `yyyy-mm-dd` 입력값 형식으로 변환합니다.
- */
-function toDateInputValue(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-}
-
-/**
  * 출결 조회 기본 기간을 계산합니다.
- * 기본값은 오늘 기준 최근 3개월입니다.
+ * 기본값은 한국 시간 오늘 기준 최근 3개월입니다.
+ *
+ * @param now 기준 시각
+ * @returns 날짜 입력란에 넣을 시작일과 종료일
  */
 function buildDefaultAttendanceRange(now: Date = new Date()) {
-  const toDate = new Date(now);
-  const fromDate = new Date(now);
-  fromDate.setMonth(fromDate.getMonth() - 3);
+  const { year, month, day } = getKstTodayParts(now);
 
   return {
-    from: toDateInputValue(fromDate),
-    to: toDateInputValue(toDate),
+    // 3개월 전에 같은 날짜가 없으면(5월 31일 → 2월 31일) 넘친 일수만큼 다음 달로 넘깁니다.
+    from: new Date(Date.UTC(year, month - 4, day)).toISOString().slice(0, 10),
+    to: getKstTodayIsoDate(now),
   };
 }
 
 /**
  * 출결 날짜를 화면 표시용 `YYYY.MM.DD` 형태로 변환합니다.
+ *
+ * @param date 서버에서 받은 출결 날짜
+ * @returns 화면 표시용 날짜. 해석할 수 없으면 `-`
  */
 function formatAttendanceDateLabel(date: string) {
-  return date.replaceAll("-", ".");
+  return formatKst(date, "YYYY.MM.DD");
 }
 
 /**

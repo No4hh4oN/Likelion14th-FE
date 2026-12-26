@@ -2,6 +2,7 @@
 
 import { isAxiosError } from "axios";
 import { useEffect, useState } from "react";
+import { getKstTodayIsoDate } from "@/lib/dateTime";
 import BabyLionsShell from "./BabyLionsShell";
 import { getAttendance, saveAttendance } from "./api";
 import type {
@@ -10,11 +11,7 @@ import type {
   AttendanceStatus,
   Track,
 } from "./types";
-import {
-  selectedDateCheckedAtString,
-  TRACK_OPTIONS,
-  todayKstString,
-} from "./utils";
+import { selectedDateCheckedAtString, TRACK_OPTIONS } from "./utils";
 
 const ATTENDANCE_STATUS_OPTIONS: AttendanceStatus[] = [
   "PRESENT",
@@ -108,7 +105,7 @@ function getAttendanceLoadErrorMessage(error: unknown): string {
 export default function BabyLionsAttendancePage() {
   /** 현재 선택한 조회 조건입니다. 새 객체로 바꾸면 명단을 다시 조회합니다. */
   const [condition, setCondition] = useState<AttendanceCondition>(() => ({
-    date: todayKstString(),
+    date: getKstTodayIsoDate(),
     track: "FRONTEND",
   }));
   /** 마지막으로 조회가 끝난 명단입니다. 이전 조건의 결과일 수 있어 currentRoster로만 사용합니다. */

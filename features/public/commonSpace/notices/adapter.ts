@@ -1,6 +1,7 @@
 import type { CommonSpacePartId } from "../types";
 import { toCommonSpaceAuthorView } from "../author";
 import { normalizeAssetUrl } from "@/lib/assetUrl";
+import { toKstTimestamp } from "@/lib/dateTime";
 import {
   COMMON_SPACE_NOTICE_CATEGORY,
   DEFAULT_COMMON_SPACE_NOTICE_PAGE,
@@ -104,22 +105,19 @@ export function buildCommonSpaceNoticeListParams(
 
 /**
  * 공지 작성 시각이 NEW 뱃지 노출 기준(1주일 이내)에 해당하는지 판별한다.
+ *
+ * @param createdAt 서버에서 받은 작성 시각
+ * @param now 기준 시각
+ * @returns 1주일 이내에 작성했으면 true. 미래이거나 해석할 수 없는 시각이면 false
  */
 export function isCommonSpaceNoticeNew(
   createdAt: string,
   now: Date = new Date(),
 ) {
-  const createdDate = new Date(createdAt);
+  /** 작성 후 지난 시간(ms)이다. 작성 시각을 해석할 수 없으면 NaN이라 아래 비교가 모두 false가 된다. */
+  const ageMs = now.getTime() - toKstTimestamp(createdAt);
 
-  if (
-    Number.isNaN(createdDate.getTime()) ||
-    Number.isNaN(now.getTime()) ||
-    createdDate.getTime() > now.getTime()
-  ) {
-    return false;
-  }
-
-  return now.getTime() - createdDate.getTime() <= COMMON_SPACE_NOTICE_NEW_BADGE_MAX_AGE_MS;
+  return ageMs >= 0 && ageMs <= COMMON_SPACE_NOTICE_NEW_BADGE_MAX_AGE_MS;
 }
 
 /**

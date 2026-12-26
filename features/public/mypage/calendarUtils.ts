@@ -1,7 +1,15 @@
 "use client";
 
-/** 캘린더와 날짜 표시에 사용할 한국 표준시 타임존입니다. */
-export const KST_TIME_ZONE = "Asia/Seoul";
+import {
+  formatKst,
+  getKstDateTimeParts,
+  getKstTodayParts,
+  parseKstDate,
+  toKstTimestamp,
+  type KstDateParts,
+} from "@/lib/dateTime";
+
+export type { KstDateParts };
 
 /** 날짜를 일 단위 serial 값으로 계산할 때 사용하는 밀리초 상수입니다. */
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,21 +24,6 @@ export const WEEKDAY_LABELS = [
   "토",
   "일",
 ] as const;
-
-const KST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: KST_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-type DatePartType = "year" | "month" | "day";
-
-export type KstDateParts = {
-  year: number;
-  month: number;
-  day: number;
-};
 
 export type DisplayMonth = {
   year: number;
@@ -47,46 +40,23 @@ export type CalendarCell = {
 };
 
 /**
- * `Intl.DateTimeFormatPart[]`에서 원하는 숫자 파트를 꺼냅니다.
- */
-function getDatePart(
-  parts: Intl.DateTimeFormatPart[],
-  type: DatePartType,
-): number {
-  return Number(parts.find((part) => part.type === type)?.value ?? "0");
-}
-
-/**
- * Date 객체를 한국 표준시 기준의 연,월,일 구조로 변환합니다.
+ * Date 객체를 한국 표준시 기준의 연,월,일 구조로 변환합니다. 달력의 오늘 날짜를 구할 때 사용합니다.
+ *
+ * @param value 유효한 Date
+ * @returns 한국 시간 기준 연,월,일
  */
 export function toKstDateParts(value: Date): KstDateParts {
-  const parts = KST_DATE_FORMATTER.formatToParts(value);
-  return {
-    year: getDatePart(parts, "year"),
-    month: getDatePart(parts, "month"),
-    day: getDatePart(parts, "day"),
-  };
+  return getKstTodayParts(value);
 }
 
 /**
  * API 날짜 문자열을 캘린더 계산용 연,월,일 구조로 파싱합니다.
+ *
+ * @param value 서버에서 받은 날짜 문자열
+ * @returns 한국 시간 기준 연,월,일. 해석할 수 없으면 달력에서 제외하도록 null
  */
 export function parseCalendarDateParts(value: string): KstDateParts | null {
-  const directMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})T/);
-  if (directMatch) {
-    return {
-      year: Number(directMatch[1]),
-      month: Number(directMatch[2]),
-      day: Number(directMatch[3]),
-    };
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-
-  return toKstDateParts(parsed);
+  return parseKstDate(value);
 }
 
 /**
@@ -163,32 +133,12 @@ export function formatDday(daySerial: number, todaySerial: number): string {
 
 /**
  * 날짜 문자열을 `YYYY-MM-DDTHH:mm` 형태의 입력값으로 변환합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 입력값. 해석할 수 없으면 빈 문자열
  */
 export function formatDateTimeInputValue(value: string): string {
-  const directMatch = value.match(
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/,
-  );
-  if (directMatch) {
-    return `${directMatch[1]}-${directMatch[2]}-${directMatch[3]}T${directMatch[4]}:${directMatch[5]}`;
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-
-  const dateParts = KST_DATE_FORMATTER.formatToParts(parsed);
-  const year = String(getDatePart(dateParts, "year"));
-  const month = String(getDatePart(dateParts, "month")).padStart(2, "0");
-  const day = String(getDatePart(dateParts, "day")).padStart(2, "0");
-  const timeLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: KST_TIME_ZONE,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(parsed);
-
-  return `${year}-${month}-${day}T${timeLabel}`;
+  return formatKst(value, "YYYY-MM-DDTHH:mm", "");
 }
 
 /**
@@ -208,59 +158,35 @@ export function toApiDateTimeValue(value: string): string {
 }
 
 /**
- * 날짜 문자열을 한국어 일시 라벨로 출력합니다.
+ * 날짜 문자열을 `2026.03.08 18:00` 형태의 일시 라벨로 출력합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 한국 시간 기준 라벨. 해석할 수 없으면 `-`
  */
 export function formatDateTimeLabel(value: string): string {
-  const directMatch = value.match(
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/,
-  );
-  if (directMatch) {
-    return `${directMatch[1]}.${directMatch[2]}.${directMatch[3]} ${directMatch[4]}:${directMatch[5]}`;
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "-";
-  }
-
-  return new Intl.DateTimeFormat("ko-KR", {
-    timeZone: KST_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(parsed);
+  return formatKst(value, "YYYY.MM.DD HH:mm");
 }
 
 /**
- * 일정 시간대를 `3. 08 18:00 - 20:00` 형태로 출력합니다.
+ * 일정 시간대를 `3. 08 18:00 - 20:00` 형태로 출력합니다. 다른 날에 끝나면 종료 날짜도 표시합니다.
+ *
+ * @param startAt 서버에서 받은 시작 일시
+ * @param endAt 서버에서 받은 종료 일시
+ * @returns 한국 시간 기준 라벨. 한쪽이라도 해석할 수 없으면 해당 일시만 `-`로 표시
  */
 export function formatDateTimeRangeLabel(
   startAt: string,
   endAt: string,
 ): string {
-  const startMatch = startAt.match(
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/,
-  );
-  const endMatch = endAt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  const start = getKstDateTimeParts(startAt);
+  const end = getKstDateTimeParts(endAt);
 
-  if (startMatch && endMatch) {
-    const startDateLabel = `${Number(startMatch[2])}. ${startMatch[3]}`;
-    const sameDate =
-      startMatch[1] === endMatch[1] &&
-      startMatch[2] === endMatch[2] &&
-      startMatch[3] === endMatch[3];
-
-    if (sameDate) {
-      return `${startDateLabel} ${startMatch[4]}:${startMatch[5]} - ${endMatch[4]}:${endMatch[5]}`;
-    }
-
-    return `${startDateLabel} ${startMatch[4]}:${startMatch[5]} - ${Number(endMatch[2])}. ${endMatch[3]} ${endMatch[4]}:${endMatch[5]}`;
+  if (!start || !end) {
+    return `${formatDateTimeLabel(startAt)} - ${formatDateTimeLabel(endAt)}`;
   }
 
-  return `${formatDateTimeLabel(startAt)} - ${formatDateTimeLabel(endAt)}`;
+  const isSameDate = toDaySerial(start) === toDaySerial(end);
+  return `${formatKst(startAt, "M. DD HH:mm")} - ${formatKst(endAt, isSameDate ? "HH:mm" : "M. DD HH:mm")}`;
 }
 
 /**
@@ -419,8 +345,10 @@ export function buildCalendarCells(
 
 /**
  * 날짜 문자열을 정렬용 timestamp 값으로 변환합니다.
+ *
+ * @param value 서버에서 받은 일시
+ * @returns 타임스탬프(ms). 해석할 수 없으면 0
  */
 export function toTimestamp(value: string): number {
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? 0 : parsed;
+  return toKstTimestamp(value, 0);
 }

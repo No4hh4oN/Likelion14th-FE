@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toKstTimestamp } from "@/lib/dateTime";
 import {
   COMMON_SPACE_ASSIGNMENT_EMPTY_TITLE_BY_PART,
   COMMON_SPACE_ASSIGNMENT_STATUS_MESSAGE,
@@ -146,8 +147,8 @@ function getHomePreviewAssignmentItems(items: CommonSpaceAssignmentListItem[]) {
   return [...items]
     .sort(
       (leftItem, rightItem) =>
-        new Date(rightItem.deadlineAt).getTime() -
-        new Date(leftItem.deadlineAt).getTime(),
+        toKstTimestamp(rightItem.deadlineAt, 0) -
+        toKstTimestamp(leftItem.deadlineAt, 0),
     )
     .slice(0, HOME_ASSIGNMENT_PREVIEW_LIMIT);
 }
