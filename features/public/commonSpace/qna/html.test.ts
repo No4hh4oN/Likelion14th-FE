@@ -38,11 +38,12 @@ const XSS_PAYLOADS = [
   "</body><script>alert(1)</script>",
 ];
 
-/** 정화 결과를 브라우저처럼 다시 해석해 허용하지 않은 태그와 속성을 모두 찾습니다. */
+/** 정화 결과를 화면처럼 요소의 innerHTML로 해석해 허용하지 않은 태그와 속성을 모두 찾습니다. */
 function findUnsafeMarkup(html: string): string[] {
-  const { body } = new DOMParser().parseFromString(html, "text/html");
+  const container = document.createElement("div");
+  container.innerHTML = html;
 
-  return Array.from(body.querySelectorAll("*")).flatMap((element) => [
+  return Array.from(container.querySelectorAll("*")).flatMap((element) => [
     ...(SAFE_TAG_NAMES.includes(element.tagName) ? [] : [element.tagName]),
     ...element.getAttributeNames().filter((name) => name !== "style"),
   ]);

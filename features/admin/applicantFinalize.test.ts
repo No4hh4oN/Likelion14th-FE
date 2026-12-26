@@ -11,7 +11,7 @@ import type { AdminRecruitmentListItem } from "./type";
 /** 목록의 첫 항목으로, 모집 쿼리가 없을 때 선택되는 기본 모집입니다. */
 const CURRENT_RECRUITMENT: AdminRecruitmentListItem = {
   recruitmentId: 15,
-  generation: 15,
+  generation: 17,
   title: "아기사자 모집",
   phaseType: "DOC_EVALUATING",
   docStartAt: "2027-02-01T00:00:00",
@@ -22,7 +22,7 @@ const CURRENT_RECRUITMENT: AdminRecruitmentListItem = {
 const PAST_RECRUITMENT: AdminRecruitmentListItem = {
   ...CURRENT_RECRUITMENT,
   recruitmentId: 14,
-  generation: 14,
+  generation: 16,
 };
 
 /** 관리자가 선택할 수 있는 모집 목록입니다. */
@@ -92,7 +92,7 @@ describe("getFinalizeTarget", () => {
   it("확정할 모집 ID와 확인창에 표시할 기수, 모집명, 인원을 반환한다", () => {
     expect(getFinalizeTarget(ready)).toEqual({
       recruitmentId: 15,
-      summary: "[15기] 아기사자 모집 (모집 ID: 15)\n예비 합격자 총 1,234명",
+      summary: "[17기] 아기사자 모집 (모집 ID: 15)\n예비 합격자 총 1,234명",
     });
   });
 
